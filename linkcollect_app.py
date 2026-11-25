@@ -52,14 +52,25 @@ def naver_map_client_id():
     return env.get('LINKCOLLECT_NCP_MAP_CLIENT_ID') or env.get('LINKCOLLECT_NCP_MAP_API_KEY_ID', '')
 
 
+class ClosingConnection(sqlite3.Connection):
+    """`with db_conn() as db:` commits/rolls back and then really closes the connection."""
+    def __exit__(self, *exc_info):
+        try:
+            return super().__exit__(*exc_info)
+        finally:
+            self.close()
+
+
 def db_conn():
     DATA.mkdir(parents=True, exist_ok=True)
     MEDIA.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(DATA, 0o700)
     os.chmod(MEDIA, 0o700)
-    db = sqlite3.connect(DB_PATH, timeout=20)
+    db = sqlite3.connect(DB_PATH, timeout=20, factory=ClosingConnection)
     os.chmod(DB_PATH, 0o600)
     db.row_factory = sqlite3.Row
+    db.execute('PRAGMA journal_mode=WAL')  # concurrent poller/worker/HTTP threads
+    db.execute('PRAGMA busy_timeout=20000')
     db.execute('''CREATE TABLE IF NOT EXISTS jobs (
       id TEXT PRIMARY KEY, source TEXT NOT NULL, url TEXT NOT NULL DEFAULT '',
       text TEXT NOT NULL DEFAULT '', media_path TEXT NOT NULL DEFAULT '',
@@ -86,7 +97,18 @@ def create_job(source, url='', text='', media_path='', media_name='', media_type
         return insert_job(db, source, url, text, media_path, media_name, media_type, telegram_file_id, status)
 
 
-def jobs_list():
+def page_params(path, default_limit):
+    """Optional ?limit=&offset= (limit capped at 500); defaults keep the old responses."""
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
+    def number(key, fallback):
+        try:
+            return max(0, int(query.get(key, [fallback])[0]))
+        except (TypeError, ValueError):
+            return fallback
+    return min(max(number('limit', default_limit), 1), 500), number('offset', 0)
+
+
+def jobs_list(limit=100, offset=0):
     with db_conn() as db:
         rows = db.execute('''SELECT j.id,j.source,j.url,j.text,j.media_name,j.media_type,j.status,j.created_at,
             COALESCE(a.title,'') AS title,COALESCE(a.category,'') AS category,
@@ -99,7 +121,7 @@ def jobs_list():
             COALESCE(a.location_name,'') AS location_name,
             COALESCE(a.location_address,'') AS location_address,COALESCE(a.error,'') AS analysis_error,
             COALESCE((SELECT json_group_array(t.name) FROM job_tags jt JOIN tags t ON t.id=jt.tag_id WHERE jt.job_id=j.id),'[]') AS tag_list
-            FROM jobs j LEFT JOIN analyses a ON a.job_id=j.id WHERE j.status != 'analysis_failed' ORDER BY j.created_at DESC LIMIT 100''').fetchall()
+            FROM jobs j LEFT JOIN analyses a ON a.job_id=j.id WHERE j.status != 'analysis_failed' ORDER BY j.created_at DESC LIMIT ? OFFSET ?''', (limit, offset)).fetchall()
     result = []
     for row in rows:
         item = dict(row)
@@ -168,7 +190,7 @@ def linked_archive_sources(db, relation_table, relation_key, archive_id):
     return result
 
 
-def knowledge_list(include_hidden=False):
+def knowledge_list(include_hidden=False, limit=200, offset=0):
     with db_conn() as db:
         rows = db.execute('''SELECT k.id,k.title,k.category,k.summary,k.content,k.language,k.created_at,k.tags AS raw_tags,k.hidden,
             COUNT(s.job_id) AS source_count,
@@ -186,7 +208,7 @@ def knowledge_list(include_hidden=False):
             LEFT JOIN jobs dj ON dj.id=(SELECT s3.job_id FROM knowledge_sources s3 JOIN jobs j3 ON j3.id=s3.job_id
              WHERE s3.knowledge_id=k.id ORDER BY j3.created_at DESC LIMIT 1)
             LEFT JOIN analyses da ON da.job_id=dj.id
-            WHERE (? OR k.hidden=0) GROUP BY k.id ORDER BY k.updated_at DESC LIMIT 200''', (int(include_hidden),)).fetchall()
+            WHERE (? OR k.hidden=0) GROUP BY k.id ORDER BY k.updated_at DESC LIMIT ? OFFSET ?''', (int(include_hidden), limit, offset)).fetchall()
         result = []
         for row in rows:
             item = dict(row)
@@ -365,6 +387,7 @@ def telegram_worker():
 def analysis_worker():
     """Process accepted jobs serially; persist them as waiting when AI is unconfigured."""
     last_config_signature = None
+    last_ready = False
     while True:
         try:
             config = load_env()
@@ -375,8 +398,9 @@ def analysis_worker():
                          config.get('LINKCOLLECT_AI_API_KEY', ''),
                          config.get('LINKCOLLECT_AI_MODEL', ''),
                          config.get('LINKCOLLECT_TRANSCRIPTION_MODEL', ''))
-            retry_waiting = ready and signature != last_config_signature
+            retry_waiting = ready and (signature != last_config_signature or not last_ready)
             last_config_signature = signature
+            last_ready = ready
             with db_conn() as db:
                 row = db.execute("SELECT id FROM jobs WHERE status='received' OR (status='waiting_ai' AND ?) ORDER BY created_at LIMIT 1",
                                  (1 if retry_waiting else 0,)).fetchone()
@@ -487,10 +511,12 @@ class Handler(BaseHTTPRequestHandler):
             map_script = ('<script src="https://oapi.map.naver.com/openapi/v3/maps.js?ncpKeyId=' + urllib.parse.quote(map_client_id, safe='') + '"></script>' if map_client_id else '')
             return self.respond(200, MAP_HTML.replace('__NAVER_MAP_SCRIPT__', map_script).encode(), 'text/html; charset=utf-8')
         if path == '/api/jobs':
-            return self.json(200, {'jobs': jobs_list()})
+            limit, offset = page_params(self.path, 100)
+            return self.json(200, {'jobs': jobs_list(limit, offset)})
         if path == '/api/knowledge':
             include_hidden = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('include_hidden') == ['1']
-            return self.json(200, {'items': knowledge_list(include_hidden)})
+            limit, offset = page_params(self.path, 200)
+            return self.json(200, {'items': knowledge_list(include_hidden, limit, offset)})
         if path == '/api/places':
             include_hidden = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('include_hidden') == ['1']
             return self.json(200, {'places': places_list(include_hidden)})
@@ -580,6 +606,10 @@ class Handler(BaseHTTPRequestHandler):
                 job_ids = [row['job_id'] for row in rows]
                 if not job_ids:
                     return self.json(404, {'error': '연결된 원본을 찾을 수 없습니다'})
+                busy = db.execute('SELECT 1 FROM jobs WHERE status=? AND id IN ({}) LIMIT 1'.format(','.join('?' * len(job_ids))),
+                                  ['processing'] + job_ids).fetchone()
+                if busy:
+                    return self.json(409, {'error': '분석 중인 원본이 있습니다. 잠시 후 다시 시도하세요'})
                 for job_id in job_ids:
                     db.execute('DELETE FROM {} WHERE {}=? AND job_id=?'.format(source_table, source_id),
                                (item_id, job_id))
@@ -666,6 +696,11 @@ def main():
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     db_conn()
     with db_conn() as db:
+        # jobs interrupted by a restart go back to the queue; one that keeps killing the
+        # process (3 interruptions) is parked as analysis_failed instead of looping forever
+        pipeline.ensure_schema(db)
+        db.execute("UPDATE jobs SET analysis_attempts=analysis_attempts+1 WHERE status='processing'")
+        db.execute("UPDATE jobs SET status='analysis_failed' WHERE status='processing' AND analysis_attempts>=3")
         db.execute("UPDATE jobs SET status='received' WHERE status='processing'")
     threading.Thread(target=telegram_worker, daemon=True, name='telegram-poller').start()
     threading.Thread(target=analysis_worker, daemon=True, name='analysis-worker').start()
