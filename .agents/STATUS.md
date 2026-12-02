@@ -16,8 +16,8 @@
 
 | 위치 | HEAD | 비고 |
 |---|---|---|
-| Mac `/Users/user/CODE/LinkCollect` | `2928fe2` 이후 문서 변경 | `1836f3a` 서버 하드닝 이후 `2928fe2`에 공통 문서 체계를 추가. 2928fe2는 이 세션 시작 시 추적 브랜치보다 1커밋 앞서 있었음 |
-| GitHub `origin/main` | 로컬 추적 참조 `1836f3a` | 이 세션의 실시간 `ls-remote`는 DNS 실패로 확인 불가. 2026-12-02 선행 세션은 fast-forward 푸시 완료를 보고함 |
+| Mac `/Users/user/CODE/LinkCollect` | `8118109` | 공통 문서 체계 `2928fe2`에 이번 인수인계 변경을 추가 커밋 |
+| GitHub `origin/main` | `8118109` | 2026-12-02 이번 세션에서 `1836f3a..8118109` fast-forward push 및 성공 출력 확인 |
 | 서버 `/home/opc/My_Archive/TELEGRAM_KHSQOWP_LinkCollectbot` | `e0c6b7e` | 작업 트리 깨끗. 서비스 재시작·재배포 안 함 |
 
 **2026-12-02 해소:** 서버 `e0c6b7e`를 `git format-patch` → Mac `git am --3way`로 가져와 `1836f3a`로 반영했다. 파일 3개(`linkcollect_app.py`, `linkcollect_pipeline.py`, `tests/test_hardening_20261125.py`)의 SHA-256이 서버와 일치함을 확인했다(내용 동일, 커밋 해시만 다름). **남은 문제:** 서버 git 이력(`e0c6b7e`)과 GitHub(`1836f3a`)가 같은 내용으로 갈라져 있다. 서버에서 `git pull`이 합쳐지지 않는다. 정리 방법은 `WORKFLOW.md` "동기화 기준"에 있고 사용자 승인 전에는 서버 git을 건드리지 않는다.
@@ -69,7 +69,7 @@ fast-anything 스캔(2026-12-01) 결과 상위 후보는 `load_env`, `naver_map_
 
 - 현재 세션은 요구사항 인수인계를 보완했다. 화면·STT·장소 지역검색 요구사항은 `CONTEXT.md`, 결정 배경은 `DECISIONS.md`에 기록했다.
 - OAB 레지스트리는 실행 상태였지만 활성 에이전트는 0명이었다. 다른 Codex 세션의 고유 조사·편집 내용은 브리지로 확인하지 못했다. `TASKS.md` T12에 이 한계를 남겼다.
-- 로컬 브랜치는 `main`, HEAD `2928fe2`, 추적 브랜치보다 1커밋 앞선 상태다. 그 커밋은 공통 문서 체계 추가 문서 커밋이다. 이번 세션 문서는 아직 별도 커밋 전이다. `.DS_Store`, `.fast/`, `.gemini/`, `.mcp.json`은 기존 미추적 항목이며 이번 작업에서 다루지 않았다.
+- 로컬 브랜치 `main`의 이번 세션 커밋은 `8118109`이며 GitHub `origin/main` push 성공을 확인했다. `.DS_Store`, `.fast/`, `.gemini/`, `.mcp.json`은 기존 미추적 항목으로 그대로 남겨 뒀다.
 - 서버·서비스·DB·운영 설정은 이번 세션에서 재확인하지 않았다. 이 문서의 서버 정보와 코드 해시 일치 주장은 선행 세션의 2026-12-02 기록으로만 취급한다.
 - 로컬 소스 대조 기준 `1836f3a`: `/api/places`는 `include_hidden` 외 지역 검색을 지원하지 않고 `/map`은 카테고리 그룹만 필터링한다. 행정구역 계층 검색 및 검색 결과와 지도·목록 연동은 미구현이다. 이번 세션은 문서만 변경했으며 테스트·배포는 실행하지 않았다.
 - 이 문서의 “장소 검색 API 구독 미비”, “SSH 별칭 손상”, “OAB down”은 이전 시점 기록이다. SSH/OAB 연결 설정은 선행 세션에서 복구됐다고 보고했지만, 이번 세션은 SSH 접속 및 NCP 구독 상태를 확인하지 않았다. 현재 OAB 확인에서는 레지스트리 up, 에이전트 0명이었다.
