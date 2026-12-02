@@ -20,7 +20,7 @@
 | T8 | P2 | Mac `.fast/` 정리 또는 `.gitignore` 추가 | 사용자 지시 대기 |
 | T10 | P1 | 서버 git 이력 정리(`reset --soft origin/main`) | `WORKFLOW.md` 동기화 기준. 사용자 승인 후, 서버 파일 SHA-256이 GitHub와 같을 때만 |
 | T11 | P2 | README 정정: openai 모드 영상 프레임 추출 설명(낡음), 운영 제공자 | 코드 확인 결과는 `ARCHITECTURE.md` |
-| T12 | P1 | 다른 Codex 세션의 "장소 지역검색 요구사항" 인수인계 내용 확인·반영 | `STATUS.md` claim만 있고 내용은 아직 문서에 없음. 그 세션이 끝난 뒤 병합 |
+| T12 | P1 | 다른 Codex 세션의 "장소 지역검색 요구사항" 고유 작업 내역 확인·반영 | 사용자 대화의 제품 요구사항은 `CONTEXT.md`에 반영(2026-12-02). 해당 Codex 세션의 자체 조사·수정 내역은 OAB 활성 에이전트 0명이라 확인 불가; 재접속 시 검토 후 보완 |
 | T9 | P2 | README의 환경 변수 표에 `LINKCOLLECT_WHISPER_CACHE`, `LINKCOLLECT_NCP_SEARCH_API_KEY_ID`/`_KEY`, `LINKCOLLECT_API_TOKEN` 실사용 여부 대조 | 코드 grep 후 갱신 |
 
 ## 완료 (최근순, 커밋 기준)
