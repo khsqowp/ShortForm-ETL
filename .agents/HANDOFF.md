@@ -1,0 +1,70 @@
+# HANDOFF — 다음 세션 인수인계
+
+갱신: 2026-12-02, Claude Code(Sonnet 5.5). 이 파일은 "지금 바로 이어갈 정보"와 세션 기록을 담는다. 세부는 다른 문서로 링크한다.
+
+## 30초 요약
+
+- LinkCollect = Telegram 링크 아카이브 봇. Mac 소스 `/Users/user/CODE/LinkCollect`, 운영은 Oracle 서버 `linkcollect.service`(active, 2026-11-25부터).
+- 서버 하드닝(`e0c6b7e`)은 2026-12-02 Mac·GitHub(`1836f3a`)에 반영됐다. 내용 동일, 커밋 해시만 다르다. 서버 git 이력 정리는 승인 대기(T10). → `STATUS.md`, `WORKFLOW.md` 동기화 기준
+- `ssh oracleserver`는 2026-12-02에 복구됐다(TS-01). 운영 AI는 `openai`/`sonar`(Perplexity)다. OAB 레지스트리는 `oab status`로 확인.
+- 하위 에이전트는 Codex만. 범위 밖에 파일을 만들지 않는다. → `AGENTS.md`
+- 문서 체계는 커밋 대상이다(`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.agents/`, `.gitignore`만 지정, `git add -A` 금지). 커밋 여부는 `git log`로 확인.
+
+## 바로 시작하는 순서
+
+1. `git status`, `git log --oneline -3` (Mac) 그리고 서버 HEAD 비교(`INFRA.md` 명령).
+2. `STATUS.md` claim 표에 자기 줄 추가.
+3. 작업. 서버 반영이면 `WORKFLOW.md` 배포 절차.
+4. 끝나면 아래 "세션 기록"에 추가하고 `STATUS.md`·`TASKS.md` 갱신.
+
+## 사용자에게 확인이 필요한 결정 대기 항목
+
+- T10: 서버 git 이력 정리 승인(`WORKFLOW.md` 동기화 기준).
+- T8: Mac `.fast/` 삭제 또는 `.gitignore` 추가.
+- 문서 체계 커밋의 푸시 시점(커밋은 완료).
+- (해결됨 2026-12-02: T1 서버 하드닝 반영, T2 SSH 별칭, T3 OAB 연결)
+
+## 사용자만 할 수 있는 일
+
+- 이 디렉터리에서 `claude`를 실행해 프로젝트 `.mcp.json`의 `open-agent-bridge`를 승인(현재 Pending approval).
+- NCP 콘솔에서 Search API 구독 추가(장소 이름 검색 복구).
+- NCP 콘솔에 서비스 URL `http://localhost:18787` 등록 확인(지도 타일).
+
+## 주의 (실수하기 쉬운 것)
+
+- 서버 `.env`는 공용이다. LinkCollect 변수 외에는 열지 않는다. 값은 어디에도 적지 않는다.
+- Python 3.9 호환 유지. Mac 통과 ≠ 서버 통과.
+- `data/`, `tools/`, `.env`는 배포로 덮어쓰지 않는다.
+- Mac에 거래 관련 파일 금지. 사용자가 시키지 않은 Desktop 쓰기 금지.
+- Desktop의 `…/데스크탑 - Macintosh/oracle_server/graphify-out/`은 과거 사고 산출물이다. 사용자 지시 전에는 지우지 않는다. 이 프로젝트의 문서·코드가 아니다.
+
+## 알려진 불확실성 (확인하지 못한 것)
+
+- area-only(precision 기준) 좌표 건수 재집계(resolved/no_result는 확인함).
+- 서버 linger 설정.
+- 다른 Codex 세션이 작성 중인 "장소 지역검색 요구사항" 내용(문서 미반영, 그 세션 claim 진행 중이라 건드리지 않음, T12).
+- OAB 에이전트가 실제로 서로 메시지를 주고받는지(레지스트리 연결·등록만 확인, 송수신 테스트 미실시).
+- 이 문서의 서버 사실은 2026-12-02 시점이다. 오래되면 다시 확인한다.
+
+## 세션 기록 (최신이 위)
+
+### 2026-12-02 (2차) — Claude Code (Sonnet 5.5): 동기화·연결·검증
+- 범위: 사용자 지시 8항목. 서버 재시작·재배포·강제 푸시 없음, 서버 DB·`.env` 쓰기 없음(읽기만).
+- 변경: 서버 하드닝 `format-patch`→`git am`으로 Mac 반영 후 GitHub fast-forward 푸시(`17df34f..1836f3a`), `~/.ssh/config` 키 경로 수정(백업 있음), `oab up/init`으로 Claude·Codex·agy 연결, `gemini mcp add -s project`, `.gitignore`에 `.open-agent-bridge/`, 문서 갱신·커밋.
+- 검증: Mac 테스트 51개 통과. 서버 파일 3개 SHA-256이 Mac과 일치. `ssh oracleserver` 접속·서비스 active. `claude mcp list`·`gemini mcp list`에서 handoff·OAB Connected.
+- 발견: 운영 AI는 `openai`/`sonar`(Perplexity). places 166 = resolved 152 + no_result 14. 실패 10건은 모두 접근 제한 계열. README의 "openai 모드 프레임 추출 불가"는 낡은 설명.
+- 다른 세션: Codex가 STATUS에 claim(LinkCollect 문서 대조, 장소 지역검색 요구사항 인수인계)만 남김. 그 내용은 건드리지 않음.
+- 검증: 별도 Codex 세션(read-only)이 문서·코드·로컬 Git을 대조했고, 샌드박스 제한으로 막힌 항목(테스트 51개, 서버 해시·서비스, origin/main, OAB)은 메인 세션이 직접 재확인해 모두 일치했다(origin/main `1836f3a`, 서버 파일 SHA-256 일치, 서비스 active).
+- 후속: T10, T11, T12, T8, 사용자 OAB 승인.
+
+### 2026-12-02 — Claude Code (Sonnet 5.5): 공통 컨텍스트 체계 신설
+- 범위: 문서 신설만. 소스코드·설정 변경 없음.
+- 변경 파일: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.agents/CONTEXT.md`, `STATUS.md`, `TASKS.md`, `WORKFLOW.md`, `ARCHITECTURE.md`, `INFRA.md`, `DECISIONS.md`, `HANDOFF.md`, `TROUBLESHOOTING.md`.
+- 조사: Mac 테스트 35개 통과. 서버 읽기 전용 조회(서비스 상태, DB 건수, git, 타이머, 백업, 로그). 서버 테스트 51개 통과. Open Agent Bridge `oab doctor`·Handoff 등록 상태 확인. 서버·DB·`.env`에 쓰기 없음.
+- 발견: 서버가 `e0c6b7e`로 앞서 있음, SSH 별칭 키 경로 깨짐, OAB 레지스트리 꺼짐.
+- 미해결·후속: `TASKS.md` T1–T3, T8. 커밋 안 함.
+
+### 2026-12-01 — Claude Code: 도구 점검
+- graphify, ponytail, Floorplan, fast-anything 설치(계정 정보 외부 전송 없음). OmniRoute 거부.
+- fast-anything 스캔: 이득 없음 판단(D19). `.fast/` 생성됨.
+- graphify를 잘못된 디렉터리에서 실행해 Desktop에 산출물 생성(사고, `AGENTS.md` 규칙 추가 원인).
