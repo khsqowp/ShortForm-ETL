@@ -94,3 +94,9 @@
 - graphify, ponytail, Floorplan, fast-anything 설치(계정 정보 외부 전송 없음). OmniRoute 거부.
 - fast-anything 스캔: 이득 없음 판단(D19). `.fast/` 생성됨.
 - graphify를 잘못된 디렉터리에서 실행해 Desktop에 산출물 생성(사고, `AGENTS.md` 규칙 추가 원인).
+
+### 2026-12-04 — Codex: AI 노트 검토 결함 수정
+- 범위: `ai_notes.py`, `scripts/ai_notes_pilot.py`, `scripts/backfill_ai_notes.py`, `tests/test_ai_notes.py`, `linkcollect_pipeline.py` AI 노트 호출부, `linkcollect_app.py` AI 노트 표시·보관, 이 항목만 추가.
+- 변경: `_faithful_note`에서 원문 숫자·영문 재현 검사를 제거하고 빈값/`None`/길이만 검사한다. 보강 노트는 원문을 되풀이하지 않으므로 정확성은 `[n]` 인용과 `(불일치)` 표기에 맡긴다. 노트 호출·판정은 `run_note`로 통합하고 system/user 프롬프트를 분리했다. 실시간 경로는 기본 off, Sonar/OpenAI 및 일일 상한을 적용하며, 성공 노트 보존·pending 시간 제한 재시도·실패 비용·usage 기록을 추가했다. 백필은 필터 후 limit, 최대 시도, 누적 비용 중단, 파일 락을 적용했다. 출처 배열 원본 인덱스, `place_list`, relation 허용 목록도 반영했다.
+- 검증: `python3 -m unittest discover -s tests` — 67개 통과. 변경 Python 6개 `ast.parse(feature_version=(3, 9))` 및 `git diff --check` 통과. 외부 API·파일럿 live·서버·SSH·배포·push는 실행하지 않았다.
+- 설계: 보강 노트는 원문 재현을 목표로 하지 않으므로 원문 대비 숫자·영문 토큰 일치 검사는 정확성 기준으로 부적절하다. 출력 유효성만 검사하고, 사실 정확성은 출처 인용 및 불일치 표기로 표현한다.

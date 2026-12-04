@@ -255,6 +255,8 @@ def places_list(include_hidden=False):
 
 
 def _archive_ai_notes(db, relation_table, relation_key, archive_id):
+    if (relation_table, relation_key) not in (('knowledge_sources', 'knowledge_id'), ('place_sources', 'place_id')):
+        raise ValueError('unsupported archive relation')
     rows = db.execute('''SELECT n.job_id,n.kind,n.body,n.sources,n.model,n.created_at
         FROM ai_notes n JOIN {table} s ON s.job_id=n.job_id
         WHERE s.{key}=? AND n.status='done' ORDER BY n.updated_at DESC'''.format(
