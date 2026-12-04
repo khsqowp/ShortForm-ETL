@@ -11,6 +11,7 @@ import json
 import math
 import mimetypes
 import os
+import logging
 import re
 import sqlite3
 import subprocess
@@ -59,6 +60,14 @@ def utc_now():
 def run_ai_note(app_module, job_id, config):
     """Run the optional note after the primary archive transaction has committed."""
     import ai_notes
+    enabled = str(config.get('LINKCOLLECT_AI_NOTES_ENABLED', os.environ.get('LINKCOLLECT_AI_NOTES_ENABLED', '0'))).lower()
+    if enabled not in ('1', 'true'):
+        return
+    provider = str(config.get('LINKCOLLECT_AI_PROVIDER', 'hermes')).lower()
+    model = str(config.get('LINKCOLLECT_AI_MODEL', ''))
+    if provider != 'openai' or model != 'sonar':
+        logging.info('AI notes skipped job_id=%s provider/model unsupported', job_id)
+        return
     with app_module.db_conn() as db:
         row = db.execute('''SELECT j.id,j.text,a.title,a.category,a.summary,a.cleaned_content,
             a.completeness_note,a.structure_type,a.location_name,a.location_address
@@ -67,6 +76,11 @@ def run_ai_note(app_module, job_id, config):
             return
         job = dict(row)
         job['category_group'] = ai_notes.job_category_group(db, job_id)
+        maximum = max(0, int(config.get('LINKCOLLECT_AI_NOTES_DAILY_MAX', 20)))
+        count = db.execute("SELECT COUNT(*) FROM ai_notes WHERE created_at >= ?", (datetime.now(timezone.utc).date().isoformat(),)).fetchone()[0]
+        if count >= maximum:
+            logging.info('AI notes daily cap reached job_id=%s', job_id)
+            return
         ai_notes.generate(db, job, api_json, config)
 
 
@@ -1321,8 +1335,8 @@ def process_one(app_module, job_id):
                             persist_result(db, job, analysis, str(analysis.get('transcript') or ''), app_module.load_env())
                         try:
                             run_ai_note(app_module, job_id, app_module.load_env())
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            logging.warning('AI note failed job_id=%s error=%s', job_id, type(exc).__name__)
                         return 'analyzed_caption_only'
                 with app_module.db_conn() as db:
                     ensure_schema(db)
@@ -1351,8 +1365,8 @@ def process_one(app_module, job_id):
             persist_result(db, job, analysis, str(analysis.get('transcript') or subtitle_text), app_module.load_env())
         try:
             run_ai_note(app_module, job_id, app_module.load_env())
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.warning('AI note failed job_id=%s error=%s', job_id, type(exc).__name__)
         return 'analyzed'
     except Exception as exc:
         detail = re.sub(r'\s+', ' ', str(exc)).strip()[:160]

