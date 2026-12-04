@@ -32,15 +32,14 @@ def main():
     note_join = 'LEFT JOIN ai_notes n ON n.job_id=j.id' if has_notes else ''
     note_filter = "COALESCE(n.status,'')!='done'" if has_notes else '1=1'
     rows = db.execute('''SELECT j.id,j.text,a.title,a.category,a.summary,a.cleaned_content,a.completeness_note,
-        a.structure_type,a.location_name,a.location_address,
-        COALESCE((SELECT p.category_group FROM place_sources ps JOIN places p ON p.id=ps.place_id
-        WHERE ps.job_id=j.id LIMIT 1),'') AS category_group
+        a.structure_type,a.location_name,a.location_address
         FROM jobs j JOIN analyses a ON a.job_id=j.id {note_join}
         WHERE {note_filter} ORDER BY j.created_at LIMIT ?'''.format(
         note_join=note_join, note_filter=note_filter), (args.limit,)).fetchall()
     selected = []
     for row in rows:
         job = dict(row)
+        job['category_group'] = ai_notes.job_category_group(db, job['id'])
         kind = ai_notes.note_kind(job.get('category'), job.get('category_group'), job.get('structure_type'))
         content = ai_notes.source_content(job)
         if kind and ai_notes.should_analyze(content, job.get('completeness_note')):
