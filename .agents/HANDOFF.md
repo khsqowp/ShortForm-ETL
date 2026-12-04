@@ -48,6 +48,12 @@
 
 ## 세션 기록 (최신이 위)
 
+### 2026-12-04 — Codex: AI 추가분석 노트 1단계 병합
+- 변경: `ai_notes.py`, `scripts/ai_notes_pilot.py`, `scripts/backfill_ai_notes.py`, `tests/test_ai_notes.py`, `linkcollect_pipeline.py`, `linkcollect_app.py`; `main` 병합으로 하드닝·문서·`tests/test_hardening_20261125.py`도 반영.
+- 커밋: 기능 `ea4ba96`, `main` 병합 `5509ea9`, STATUS claim `29e2800`.
+- 검증: `python3 -m unittest discover -s tests` — 57개 통과. 병합 기준점 이후 변경 Python 7개를 `ast.parse(feature_version=(3, 9))`로 검사해 통과.
+- 미반영: 푸시·SSH·서버 배포 및 파일럿 실행은 하지 않았다. STATUS의 AI 노트 상태는 “병합 완료, 파일럿 대기”.
+
 ### 2026-12-02 — Codex: 공통 컨텍스트 대조 및 사용자 요구사항 기록
 - 범위: 공통 문서와 로컬 소스 대조. 코드·서버·DB·설정 변경 없음.
 - 기록: `CONTEXT.md`에 STT 원문+충실한 정리본 병존, 기존 콘텐츠 보존, OCR 구역·썸네일 미노출, 목록 간결화, 장소 지역 검색/하위지역 확장/지도·목록 동기화 요구사항을 추가. `DECISIONS.md`에 근거를 남기고 `WORKFLOW.md`에 최신 사용자 개발·커밋·배포 규칙을 우선순위와 함께 기록.
