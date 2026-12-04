@@ -56,6 +56,20 @@ def utc_now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def run_ai_note(app_module, job_id, config):
+    """Run the optional note after the primary archive transaction has committed."""
+    import ai_notes
+    with app_module.db_conn() as db:
+        row = db.execute('''SELECT j.id,j.text,a.title,a.category,a.summary,a.cleaned_content,
+            a.completeness_note,a.structure_type,a.location_name,a.location_address,
+            COALESCE((SELECT p.category_group FROM place_sources ps JOIN places p ON p.id=ps.place_id
+                WHERE ps.job_id=j.id LIMIT 1),'') AS category_group
+            FROM jobs j JOIN analyses a ON a.job_id=j.id WHERE j.id=?''', (job_id,)).fetchone()
+        if not row:
+            return
+        ai_notes.generate(db, dict(row), api_json, config)
+
+
 def ensure_schema(db):
     job_columns = {row[1] for row in db.execute('PRAGMA table_info(jobs)')}
     if 'source_title' not in job_columns:
@@ -122,6 +136,8 @@ def ensure_schema(db):
     CREATE INDEX IF NOT EXISTS idx_places_coordinates ON places(latitude, longitude);
     CREATE INDEX IF NOT EXISTS idx_analyses_status ON analyses(status);
     ''')
+    import ai_notes
+    ai_notes.ensure_schema(db)
     knowledge_columns = {row[1] for row in db.execute('PRAGMA table_info(knowledge_items)')}
     if 'hidden' not in knowledge_columns:
         db.execute("ALTER TABLE knowledge_items ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
@@ -1235,6 +1251,10 @@ def process_one(app_module, job_id):
                         analysis['download_warning'] = download_error
                         with app_module.db_conn() as db:
                             persist_result(db, job, analysis, str(analysis.get('transcript') or ''), app_module.load_env())
+                        try:
+                            run_ai_note(app_module, job_id, app_module.load_env())
+                        except Exception:
+                            pass
                         return 'analyzed_caption_only'
                 with app_module.db_conn() as db:
                     ensure_schema(db)
@@ -1261,6 +1281,10 @@ def process_one(app_module, job_id):
                 return 'waiting_ai'
             stage = 'database'
             persist_result(db, job, analysis, str(analysis.get('transcript') or subtitle_text), app_module.load_env())
+        try:
+            run_ai_note(app_module, job_id, app_module.load_env())
+        except Exception:
+            pass
         return 'analyzed'
     except Exception as exc:
         detail = re.sub(r'\s+', ' ', str(exc)).strip()[:160]
