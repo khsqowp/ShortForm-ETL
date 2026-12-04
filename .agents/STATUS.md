@@ -12,6 +12,7 @@
 | Claude Code (Sonnet 5.5) | `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.agents/*` 신설 | 2026-12-02 | 완료 | 소스코드·설정은 변경하지 않음 |
 | Codex | LinkCollect 공통 문서 대조 및 장소 지역검색 요구사항 인수인계 | 2026-12-02 | 완료 | 요구사항은 CONTEXT/DECISIONS에 병합. 다른 Codex 세션의 고유 기록은 OAB 활성 에이전트 0명으로 확인 불가(T12 유지) |
 | Codex | `ai_notes.py`, `scripts/ai_notes_pilot.py`, `scripts/backfill_ai_notes.py`, `tests/test_ai_notes.py`, `linkcollect_pipeline.py`, `linkcollect_app.py` | 2026-12-04 | 병합 완료, 파일럿 대기 | AI 추가분석 노트 1단계 |
+| Codex | `ai_notes.py`, `scripts/ai_notes_pilot.py`, `scripts/backfill_ai_notes.py`, `tests/test_ai_notes.py`, `linkcollect_pipeline.py` 호출부, `.agents/HANDOFF.md` | 2026-12-04 | 완료 | 개선 프롬프트 및 truncated 실패 처리; 커밋 기록은 HANDOFF 참조 |
 
 ## 저장소 상태 (이전 세션 확인: 2026-12-02; 현재 Git 요약은 아래 최신 세션 기록)
 

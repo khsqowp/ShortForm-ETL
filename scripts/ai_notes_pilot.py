@@ -54,8 +54,10 @@ def main():
             result = pipeline.api_json(config, '/chat/completions', {'model': ai_notes.NOTE_MODEL,
                 'max_tokens': ai_notes.NOTE_MAX_TOKENS,
                 'messages': [{'role': 'user', 'content': item['prompt']}], 'temperature': 0.2}, timeout=120)
-            item['body'] = (result.get('choices') or [{}])[0].get('message', {}).get('content', '')
-            item['sources'] = ai_notes.extract_sources(result)
+            item['status'] = 'failed' if ai_notes.response_truncated(result) else 'done'
+            item['error'] = 'truncated' if item['status'] == 'failed' else ''
+            item['body'] = '' if item['status'] == 'failed' else (result.get('choices') or [{}])[0].get('message', {}).get('content', '')
+            item['sources'] = [] if item['status'] == 'failed' else ai_notes.extract_sources(result)
             item['usage'] = result.get('usage') or {}
             item['cost_estimate'] = (item['usage'].get('prompt_tokens', 0) * ai_notes.INPUT_COST_PER_MILLION_ESTIMATE +
                 item['usage'].get('completion_tokens', 0) * ai_notes.OUTPUT_COST_PER_MILLION_ESTIMATE) / 1000000

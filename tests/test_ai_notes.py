@@ -53,7 +53,7 @@ class AiNotesTests(unittest.TestCase):
         request = api.call_args.args[2]
         self.assertEqual(request['model'], 'sonar')
         self.assertEqual(request['max_tokens'], ai_notes.NOTE_MAX_TOKENS)
-        self.assertIn('원문에 있는 사실과 웹 검색으로 보강한 내용', request['messages'][0]['content'])
+        self.assertIn('너는 실무 개발자용 기술 분석 노트를 작성한다.', request['messages'][0]['content'])
 
     def test_failure_is_retryable_and_does_not_store_exception_text(self):
         job = {'id': 'j1', 'category': 'security', 'category_group': '',
@@ -67,12 +67,35 @@ class AiNotesTests(unittest.TestCase):
             'citations': ['https://example.test/retry']}), {}))
         self.assertEqual(self.db.execute('SELECT status FROM ai_notes').fetchone()['status'], 'done')
 
-    def test_prompts_cover_security_and_restaurant_evidence(self):
-        security = ai_notes.build_prompt('security', 'CVE', 'Details')
-        restaurant = ai_notes.build_prompt('restaurant', 'Place', 'Details')
-        self.assertIn('바로 실행 가능한 악용 코드', security)
-        self.assertIn('근거 부족, 추정', restaurant)
-        self.assertIn('협찬·체험단', restaurant)
+    def test_all_prompts_use_revised_templates_without_old_preamble(self):
+        unique = {
+            'development': '너는 실무 개발자용 기술 분석 노트를 작성한다.',
+            'security': '너는 실무 보안 엔지니어·학습자용 기술 분석 노트를 작성한다.',
+            'restaurant': '너는 방문 전 의사결정을 돕는 음식점 검증 노트를 작성한다.',
+            'list': '너는 목록형(도구 N개, 맛집 N곳, 리소스 N개) 콘텐츠의 항목별 검증 노트를 작성한다.',
+            'general': '너는 일반 정보·아티클·영상의 핵심 보강 노트를 작성한다.',
+        }
+        for kind, phrase in unique.items():
+            with self.subTest(kind=kind):
+                prompt = ai_notes.build_prompt(kind, '제목', '내용')
+                self.assertIn(phrase, prompt)
+                self.assertNotIn('원문에 있는 사실과 웹 검색으로 보강한 내용을 구분하라', prompt)
+                self.assertNotIn('출처 URL을 빠짐없이 제공하라', prompt)
+
+    def test_prompt_truncates_source_at_20000_characters(self):
+        prompt = ai_notes.build_prompt('general', '', 'x' * 20001)
+        source = prompt.split('원문 (참고용, 되풀이 금지):\n', 1)[1]
+        self.assertEqual(len(source), 20000)
+        self.assertEqual(ai_notes.NOTE_MAX_TOKENS, 2000)
+
+    def test_truncated_response_fails_without_storing_body(self):
+        job = {'id': 'j1', 'category': 'development', 'cleaned_content': 'short source'}
+        result = ai_notes.generate(self.db, job, mock.Mock(return_value={
+            'choices': [{'finish_reason': 'length', 'message': {'content': 'partial note'}}],
+            'citations': ['https://example.test/a']}), {})
+        row = self.db.execute('SELECT status,error,body FROM ai_notes').fetchone()
+        self.assertFalse(result)
+        self.assertEqual(tuple(row), ('failed', 'truncated', ''))
 
     def test_restaurant_prompt_gets_saved_location_and_safe_source_urls(self):
         text = ai_notes.source_content({'summary': '맛집', 'location_name': '식당',

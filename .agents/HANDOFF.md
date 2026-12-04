@@ -48,6 +48,13 @@
 
 ## 세션 기록 (최신이 위)
 
+### 2026-12-04 — Codex: AI 노트 개선 프롬프트 및 잘림 처리
+- 범위: `ai_notes.py`, `scripts/ai_notes_pilot.py`, `tests/test_ai_notes.py`, `.agents/STATUS.md`, 이 기록. `linkcollect_pipeline.py` 호출부와 `scripts/backfill_ai_notes.py`는 공통 `generate()` 경로를 확인했으며 수정 불필요.
+- 변경: 지정 scratchpad의 5개 `TEMPLATES` 문구를 값 기준 그대로 반영, 공통 머리말 제거, 제목·불완전성 메모·참고용 원문(20,000자)만 프롬프트에 추가. 최대 토큰 2,000. `finish_reason='length'`는 `failed/truncated`, 본문 미저장으로 처리. 파일럿 JSON에도 동일 실패 상태 기록.
+- 검증: `python3 -m unittest discover -s tests` — 64개 통과. 변경 Python 5개 `ast.parse(feature_version=(3, 9))` 통과. 템플릿 5개를 지정 원본과 AST 값 비교해 일치 확인. `git diff --check` 통과.
+- 미실행: 외부 API, 파일럿 실행, 서버·SSH, 배포, push. 로컬 커밋은 아래 작업 완료 후 기록.
+
+
 ### 2026-12-04 — Codex: AI 추가분석 노트 파일럿 결함 수정
 - 범위: 지정 파일 7개(`ai_notes.py`, 파일럿·백필 스크립트, 관련 테스트, 파이프라인 호출, 노트 화면, 이 기록)만 수정. 템플릿 문구는 유지하고 `TEMPLATES` 상수로 이동.
 - 변경: 숫자 보존·영문 고유명 후보·저장 장소명 충실도 검사, 출처 없는 응답 실패 처리, idempotent usage 컬럼과 토큰·추정 비용 저장, `NOTE_MAX_TOKENS=1200`, 다중 장소 음식점 우선 헬퍼, 화면 인용 번호/HTTPS URL 검증 및 이스케이프.
