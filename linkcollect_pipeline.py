@@ -61,13 +61,13 @@ def run_ai_note(app_module, job_id, config):
     import ai_notes
     with app_module.db_conn() as db:
         row = db.execute('''SELECT j.id,j.text,a.title,a.category,a.summary,a.cleaned_content,
-            a.completeness_note,a.structure_type,a.location_name,a.location_address,
-            COALESCE((SELECT p.category_group FROM place_sources ps JOIN places p ON p.id=ps.place_id
-                WHERE ps.job_id=j.id LIMIT 1),'') AS category_group
+            a.completeness_note,a.structure_type,a.location_name,a.location_address
             FROM jobs j JOIN analyses a ON a.job_id=j.id WHERE j.id=?''', (job_id,)).fetchone()
         if not row:
             return
-        ai_notes.generate(db, dict(row), api_json, config)
+        job = dict(row)
+        job['category_group'] = ai_notes.job_category_group(db, job_id)
+        ai_notes.generate(db, job, api_json, config)
 
 
 def ensure_schema(db):

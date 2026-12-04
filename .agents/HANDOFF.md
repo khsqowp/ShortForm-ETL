@@ -48,6 +48,12 @@
 
 ## 세션 기록 (최신이 위)
 
+### 2026-12-04 — Codex: AI 추가분석 노트 파일럿 결함 수정
+- 범위: 지정 파일 7개(`ai_notes.py`, 파일럿·백필 스크립트, 관련 테스트, 파이프라인 호출, 노트 화면, 이 기록)만 수정. 템플릿 문구는 유지하고 `TEMPLATES` 상수로 이동.
+- 변경: 숫자 보존·영문 고유명 후보·저장 장소명 충실도 검사, 출처 없는 응답 실패 처리, idempotent usage 컬럼과 토큰·추정 비용 저장, `NOTE_MAX_TOKENS=1200`, 다중 장소 음식점 우선 헬퍼, 화면 인용 번호/HTTPS URL 검증 및 이스케이프.
+- 검증: `python3 -m unittest discover -s tests` — 62개 통과. 변경 Python 6개 `ast.parse(feature_version=(3, 9))` 통과.
+- 미실행: 외부 API, 파일럿, SSH, 서버 반영, push.
+
 ### 2026-12-04 — Codex: AI 추가분석 노트 1단계 병합
 - 변경: `ai_notes.py`, `scripts/ai_notes_pilot.py`, `scripts/backfill_ai_notes.py`, `tests/test_ai_notes.py`, `linkcollect_pipeline.py`, `linkcollect_app.py`; `main` 병합으로 하드닝·문서·`tests/test_hardening_20261125.py`도 반영.
 - 커밋: 기능 `ea4ba96`, `main` 병합 `5509ea9`, STATUS claim `29e2800`.
