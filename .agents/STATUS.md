@@ -1,0 +1,75 @@
+# STATUS — 현재 상태
+
+최종 갱신: 2026-12-02 (Claude Code 2차 세션: 동기화·SSH·OAB 반영). 확인 방법을 각 항목에 적었다. `[추정]`은 확인하지 못한 내용.
+
+## 진행 중 작업 (claim 표)
+
+작업 시작 전 한 줄 추가, 끝나면 상태를 "완료"로 바꾼다. 다른 에이전트의 "진행 중" 행에 걸린 영역은 건드리지 않는다.
+
+| 에이전트 | 범위 | 시작 | 상태 | 비고 |
+|---|---|---|---|---|
+| Claude Code (Sonnet 5.5) | OAB/Handoff 연결, 서버 `e0c6b7e` 병합(non-force), SSH 별칭 복구, 문서 커밋, 정합성 검증 | 2026-12-02 | 완료 | 다른 Codex 세션은 읽기 전용 검증만 수행 |
+| Claude Code (Sonnet 5.5) | `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.agents/*` 신설 | 2026-12-02 | 완료 | 소스코드·설정은 변경하지 않음 |
+| Codex | LinkCollect 공통 문서 대조 및 장소 지역검색 요구사항 인수인계 | 2026-12-02 | 완료 | 요구사항은 CONTEXT/DECISIONS에 병합. 다른 Codex 세션의 고유 기록은 OAB 활성 에이전트 0명으로 확인 불가(T12 유지) |
+
+## 저장소 상태 (이전 세션 확인: 2026-12-02; 현재 Git 요약은 아래 최신 세션 기록)
+
+| 위치 | HEAD | 비고 |
+|---|---|---|
+| Mac `/Users/user/CODE/LinkCollect` | `8118109` | 공통 문서 체계 `2928fe2`에 이번 인수인계 변경을 추가 커밋 |
+| GitHub `origin/main` | `8118109` | 2026-12-02 이번 세션에서 `1836f3a..8118109` fast-forward push 및 성공 출력 확인 |
+| 서버 `/home/opc/My_Archive/TELEGRAM_KHSQOWP_LinkCollectbot` | `e0c6b7e` | 작업 트리 깨끗. 서비스 재시작·재배포 안 함 |
+
+**2026-12-02 해소:** 서버 `e0c6b7e`를 `git format-patch` → Mac `git am --3way`로 가져와 `1836f3a`로 반영했다. 파일 3개(`linkcollect_app.py`, `linkcollect_pipeline.py`, `tests/test_hardening_20261125.py`)의 SHA-256이 서버와 일치함을 확인했다(내용 동일, 커밋 해시만 다름). **남은 문제:** 서버 git 이력(`e0c6b7e`)과 GitHub(`1836f3a`)가 같은 내용으로 갈라져 있다. 서버에서 `git pull`이 합쳐지지 않는다. 정리 방법은 `WORKFLOW.md` "동기화 기준"에 있고 사용자 승인 전에는 서버 git을 건드리지 않는다.
+
+**(해소 전 기록, 보존)** 이 문단의 “Mac에는 이 변경이 없다”는 2026-12-02 `1836f3a` 동기화 전 상태다. 하드닝은 이미 Mac/GitHub에 반영됐다. 커밋 이력 정리만 T10에 남아 있다.
+
+## 서비스 상태 (확인: 2026-12-02 서버 조회)
+
+- `linkcollect.service`(systemd user): active, 2026-11-25 15:07 KST부터 실행 중.
+- 일일 백업 `linkcollect-backup.timer`: 매일 약 04:12 KST. 최신 백업 `linkcollect-20261202-041321.sqlite3`.
+- Hermes 컨테이너: Up(9일). LinkCollect가 AI 호출·ffmpeg에 사용.
+- DB 건수: jobs 196, analyses 196(complete 186, download_failed 10), knowledge_items 158, places 166, place_sources 173, tags 1590.
+- 서버 자원: 2 vCPU, RAM 10Gi(사용 1.8Gi), 디스크 173G 중 24% 사용.
+- 최근 24시간 로그에 Telegram 폴링 일시 실패 후 재시도 기록 1건(2026-12-02 10:14, 자동 복구). 그 외 오류는 확인하지 못했다.
+
+## 기능 구현 상태
+
+| 기능 | 상태 | 비고 |
+|---|---|---|
+| Telegram 수신, 큐 워커, 분석 파이프라인 | 동작 | 서버 확인 |
+| 다운로드(yt-dlp, X 이미지는 gallery-dl 폴백) | 동작 | 실패 10건은 비공개·로그인 필요 등 `[추정]`, 사유는 `analyses.error`에 분류되어 있음 |
+| STT(faster-whisper medium, 언어 자동 감지) + 충실도 가드 | 동작 | |
+| 지식·장소 분류, 중복 병합, 재분류 API | 동작 | |
+| 네이버 지오코딩 | 동작 | 이름 검색(Local Search)은 구독 미비로 401 `[2026-11-13 기준, 이후 재확인 안 함]` |
+| `/map` 개인 지도 | 배포됨 | 실제 네이버 지도 타일 렌더링은 사용자가 확인한 적 없음. NCP 콘솔에 서비스 URL `http://localhost:18787` 등록 필요 |
+| 장소 카테고리 그룹·키워드·precision | 동작 | 키워드 누출 사례 일부 남음(`TROUBLESHOOTING.md`) |
+| 숨김 상태(`archive/visibility`) | 동작 | |
+
+## 미해결 문제 (상태 확인일이 붙은 항목은 최신 섹션과 대조)
+
+1. 서버 git 이력 `e0c6b7e`와 Mac/GitHub의 하드닝 커밋 이력이 다르다. 코드 내용이 같다는 선행 확인은 있으나 이력 정리는 T10이며 사용자 승인 전 서버 변경 금지.
+2. 장소 좌표 `no_result` 14건(2026-12-02 선행 서버 재집계). 이름 검색 API 구독은 이번 세션에서 재확인하지 않았다. 지역 내 하위 행정동 검색 기능은 별도 신규 요구사항이며 미구현.
+3. 다운로드 실패 10건과 키워드 검증 누출 사례는 2026-12-02 선행 점검의 기록이며 현재 상태는 재확인하지 않았다.
+4. 로컬 `.fast/` 정리 여부는 미결(T8). `.DS_Store`, `.gemini/`, `.mcp.json`도 현재 미추적 항목으로 남아 있으나 이번 요청에서 변경하지 않았다.
+5. OAB 레지스트리는 이번 세션에서 실행 확인, 활성 에이전트 0명. 다른 Codex 세션의 자체 작업 이력은 조회하지 못했다(T12).
+
+## 성능 참고
+
+fast-anything 스캔(2026-12-01) 결과 상위 후보는 `load_env`, `naver_map_client_id`, `ensure_schema`로 환경 변수·DB 작업이라 Rust 포팅 이득이 없다고 판단했다. 실제 느린 구간은 다운로드, ffmpeg, AI 호출, 지오코딩 같은 I/O 대기로 `[추정]`이며 서버 쪽 작업별 소요 시간 조회는 아직 하지 않았다.
+
+## 2026-12-02 추가 검증 결과 (비밀값 없이 확인)
+
+- **AI 제공자·모델(서버 `.env`의 해당 키만 읽음):** `LINKCOLLECT_AI_PROVIDER=openai`, `LINKCOLLECT_AI_MODEL=sonar`, `LINKCOLLECT_AI_BASE_URL=https://api.perplexity.ai`, `LINKCOLLECT_WHISPER_MODEL=medium`. 즉 운영은 `hermes` 기본값이 아니라 Perplexity Sonar(웹 모델)다. 영상 프레임·오디오 추출은 여전히 hermes 컨테이너의 ffmpeg를 쓴다(코드 확인).
+- **장소 좌표:** places 166건. `geocode_status`: resolved 152(좌표 있음), `no_result` 14(좌표 없음). 숨김 0건. 컬럼명은 `latitude`/`longitude`. (이전 기록의 "15건·13건"은 시점이 다른 값, "area-only 28건"은 precision 기준이라 이번에 재집계하지 않았다.)
+- **분석 실패 10건 원인(`analyses.error` 그룹):** 8건 "사이트가 공개 미디어를 제공하지 않았거나 로그인 필요", 1건 Instagram 빈 미디어 응답(비로그인 접근 불가 추정, 원문 yt-dlp 메시지 포함), 1건 "메타데이터만 받고 이미지·영상 없음". 모두 접근 제한 계열이며 우회하지 않는 정책(요구사항)에 따라 영구 실패로 둔다.
+- **서버 테스트:** 51개 통과(11-25 확인), Mac도 하드닝 반영 후 51개 통과.
+
+## 2026-12-02 현재 세션 기록 및 최신 상태 정정
+
+- 현재 세션은 요구사항 인수인계를 보완했다. 화면·STT·장소 지역검색 요구사항은 `CONTEXT.md`, 결정 배경은 `DECISIONS.md`에 기록했다.
+- OAB 레지스트리는 실행 상태였지만 활성 에이전트는 0명이었다. 다른 Codex 세션의 고유 조사·편집 내용은 브리지로 확인하지 못했다. `TASKS.md` T12에 이 한계를 남겼다.
+- 로컬 브랜치 `main`의 이번 세션 커밋은 `8118109`이며 GitHub `origin/main` push 성공을 확인했다. `.DS_Store`, `.fast/`, `.gemini/`, `.mcp.json`은 기존 미추적 항목으로 그대로 남겨 뒀다.
+- 서버·서비스·DB·운영 설정은 이번 세션에서 재확인하지 않았다. 이 문서의 서버 정보와 코드 해시 일치 주장은 선행 세션의 2026-12-02 기록으로만 취급한다.
+- 로컬 소스 대조 기준 `1836f3a`: `/api/places`는 `include_hidden` 외 지역 검색을 지원하지 않고 `/map`은 카테고리 그룹만 필터링한다. 행정구역 계층 검색 및 검색 결과와 지도·목록 연동은 미구현이다. 이번 세션은 문서만 변경했으며 테스트·배포는 실행하지 않았다.
+- 이 문서의 “장소 검색 API 구독 미비”, “SSH 별칭 손상”, “OAB down”은 이전 시점 기록이다. SSH/OAB 연결 설정은 선행 세션에서 복구됐다고 보고했지만, 이번 세션은 SSH 접속 및 NCP 구독 상태를 확인하지 않았다. 현재 OAB 확인에서는 레지스트리 up, 에이전트 0명이었다.
