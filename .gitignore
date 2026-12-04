@@ -21,3 +21,6 @@ __pycache__/
 .ruff_cache/
 *.egg-info/
 .ipynb_checkpoints/
+
+# Open Agent Bridge / Gemini local runtime
+.open-agent-bridge/
