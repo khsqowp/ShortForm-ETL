@@ -257,6 +257,26 @@ class AiNotesTests(unittest.TestCase):
         self.assertEqual(signals, [])
         build.assert_not_called()
 
+    def test_experience_scanner_checks_raw_html_domains_but_not_tag_phrases(self):
+        response = io.BytesIO('<img src="https://ad.revu.net/x.png"><div title="협찬">ordinary</div>'.encode('utf-8'))
+        opener = mock.Mock()
+        opener.open.return_value.__enter__ = mock.Mock(return_value=response)
+        opener.open.return_value.__exit__ = mock.Mock(return_value=False)
+        with mock.patch.object(ai_notes, '_safe_https_url', return_value=True), \
+                mock.patch.object(ai_notes, 'build_opener', return_value=opener):
+            _, signals, opened = ai_notes._scan_source(1, 'https://blog.example/post')
+        self.assertTrue(opened)
+        self.assertIn('도메인 신호: revu.net', signals)
+        self.assertFalse(any(signal.startswith('문구 신호') for signal in signals))
+
+    def test_experience_scan_footer_uses_all_sources_heading_and_source_host(self):
+        with mock.patch.object(ai_notes, 'scan_experience_signals', return_value=(
+                {4: ['도메인 신호: revu.net']}, 4, 4)):
+            body = ai_notes._append_experience_signals('### 장소 A\n내용\n### 장소 B\n내용',
+                ['https://a.example/', 'https://b.example/', 'https://c.example/', 'https://blog.naver.com/post'])
+        self.assertEqual(body.count('### 확인된 체험단 신호 (코드 검사, 전체 출처 기준)'), 1)
+        self.assertTrue(body.endswith('- [4] 도메인 신호: revu.net (blog.naver.com)'))
+
     def test_naver_rewrite_and_source_limit(self):
         response = io.BytesIO(b'ordinary page')
         opener = mock.Mock()
@@ -292,8 +312,9 @@ class AiNotesTests(unittest.TestCase):
             self.assertIn('확인 시점: ' + ai_notes.datetime.now().strftime('%Y-%m'), system)
             self.assertIn('가격은', system)
         restaurant = ai_notes.TEMPLATES['restaurant']
-        self.assertIn('코드 검사 결과를 따른다고만', restaurant)
-        self.assertIn('바이럴 여부를 단정하지 마라', restaurant)
+        exact_rule = "협찬·체험단 여부는 이 노트 하단 '확인된 체험단 신호(코드 검사)'를 따른다. 모델은 판단하지 않는다."
+        self.assertEqual(restaurant.split('## 바이럴·홍보 신호 점검\n')[1].split('\n## ')[0], exact_rule)
+        self.assertIn('검색 결과에서 직접 확인되지 않은 광고 표기를 지어내지 마라.', restaurant)
         self.assertNotIn('__NOTE_MONTH__', ai_notes.build_messages('restaurant', '', '')[0]['content'])
 
 
