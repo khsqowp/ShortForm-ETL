@@ -48,6 +48,12 @@
 
 ## 세션 기록 (최신이 위)
 
+### 2026-12-05 — Codex: 음식점 체험단 신호 코드 검사
+- 변경: `ai_notes.py` 공용 노트 생성 경로에 restaurant 한정 HTTPS 출처 스캐너 추가. 출처 최대 10개, 본문 최대 1.5 MiB, 요청 15초·전체 20초·병렬 4개, URL/리다이렉트 공인 IP 검사, 네이버 블로그 모바일 주소 재시도. 5개 템플릿에 직접 근거 인용·모델 지식 표시·시점 의존 정보 규칙을 반영하고 restaurant의 협찬/바이럴 판정을 코드 검사로 제한.
+- 검증: `python3 -m unittest discover -s tests` — 72개 통과(기존 67개 + 추가 5개). `ai_notes.py`, `tests/test_ai_notes.py` Python 3.9 AST 검사 통과, `git diff --check` 통과. 스캐너 테스트 네트워크는 mock 처리.
+- 커밋: `3131ff7 feat: add restaurant sponsorship signal scan`. 이 HANDOFF 기록은 별도 로컬 커밋으로 추가. 외부 API·SSH·배포·push는 하지 않음.
+- 미해결/위험: 사이트 응답 제한·차단으로 페이지 신호를 놓칠 수 있음. 자동 분류 결과는 정황 신호이며 협찬 사실 확정이 아님.
+
 ### 2026-12-04 — Codex: AI 노트 개선 프롬프트 및 잘림 처리
 - 범위: `ai_notes.py`, `scripts/ai_notes_pilot.py`, `tests/test_ai_notes.py`, `.agents/STATUS.md`, 이 기록. `linkcollect_pipeline.py` 호출부와 `scripts/backfill_ai_notes.py`는 공통 `generate()` 경로를 확인했으며 수정 불필요.
 - 변경: 지정 scratchpad의 5개 `TEMPLATES` 문구를 값 기준 그대로 반영, 공통 머리말 제거, 제목·불완전성 메모·참고용 원문(20,000자)만 프롬프트에 추가. 최대 토큰 2,000. `finish_reason='length'`는 `failed/truncated`, 본문 미저장으로 처리. 파일럿 JSON에도 동일 실패 상태 기록.
