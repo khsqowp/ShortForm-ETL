@@ -236,6 +236,66 @@ class AiNotesTests(unittest.TestCase):
         self.assertNotIn('t' * 501, msgs[1]['content'])
         self.assertIn('너는 일반 정보', msgs[0]['content'])
 
+    def test_experience_scanner_domain_phrase_negation_and_ssrf(self):
+        response = io.BytesIO(('revu.net 협찬 없어요. 제공받아').encode('utf-8'))
+        opener = mock.Mock()
+        opener.open.return_value.__enter__ = mock.Mock(return_value=response)
+        opener.open.return_value.__exit__ = mock.Mock(return_value=False)
+        with mock.patch.object(ai_notes, '_safe_https_url', return_value=True), \
+                mock.patch.object(ai_notes, 'build_opener', return_value=opener):
+            index, signals, opened = ai_notes._scan_source(4, 'https://revu.net/post')
+        self.assertEqual(index, 4)
+        self.assertTrue(opened)
+        self.assertIn('도메인 신호: revu.net', signals)
+        self.assertIn('문구 신호(가능성): 제공받아', signals)
+        self.assertNotIn('문구 신호(가능성): 협찬', signals)
+
+        with mock.patch.object(ai_notes.socket, 'getaddrinfo', return_value=[(None, None, None, None, ('127.0.0.1', 443))]), \
+                mock.patch.object(ai_notes, 'build_opener') as build:
+            _, signals, opened = ai_notes._scan_source(1, 'https://internal.example/path')
+        self.assertFalse(opened)
+        self.assertEqual(signals, [])
+        build.assert_not_called()
+
+    def test_naver_rewrite_and_source_limit(self):
+        response = io.BytesIO(b'ordinary page')
+        opener = mock.Mock()
+        opener.open.return_value.__enter__ = mock.Mock(return_value=response)
+        opener.open.return_value.__exit__ = mock.Mock(return_value=False)
+        with mock.patch.object(ai_notes, '_safe_https_url', return_value=True), \
+                mock.patch.object(ai_notes, 'build_opener', return_value=opener):
+            ai_notes._scan_source(1, 'https://blog.naver.com/id/123')
+        with mock.patch.object(ai_notes, '_safe_https_url', return_value=True), \
+                mock.patch.object(ai_notes, 'build_opener', return_value=opener):
+            result = ai_notes.scan_experience_signals(['https://x.test'] * 12)
+        self.assertEqual(opener.open.call_args_list[0].args[0].full_url, 'https://m.blog.naver.com/id/123')
+        self.assertEqual(result[2], 10)
+
+    def test_restaurant_scan_exception_does_not_prevent_persistence(self):
+        job = self.job(category='travel', category_group='음식점')
+        with mock.patch.object(ai_notes, 'scan_experience_signals', side_effect=RuntimeError('scanner')):
+            self.assertTrue(ai_notes.generate(self.db, job, self.api(), {}))
+        row = self.db.execute('SELECT status,body FROM ai_notes').fetchone()
+        self.assertEqual(row['status'], 'done')
+        self.assertNotIn('확인된 체험단 신호', row['body'])
+
+    def test_experience_scanner_runs_only_for_restaurants(self):
+        with mock.patch.object(ai_notes, 'scan_experience_signals') as scan:
+            self.assertTrue(ai_notes.generate(self.db, self.job(category='development'), self.api(), {}))
+        scan.assert_not_called()
+
+    def test_prompt_rules_cover_all_templates_and_runtime_month(self):
+        for kind in ('development', 'security', 'restaurant', 'list', 'general'):
+            system = ai_notes.build_messages(kind, '', '')[0]['content']
+            self.assertIn('(모델 지식, 미확인)', system)
+            self.assertIn('[n]', system)
+            self.assertIn('확인 시점: ' + ai_notes.datetime.now().strftime('%Y-%m'), system)
+            self.assertIn('가격은', system)
+        restaurant = ai_notes.TEMPLATES['restaurant']
+        self.assertIn('코드 검사 결과를 따른다고만', restaurant)
+        self.assertIn('바이럴 여부를 단정하지 마라', restaurant)
+        self.assertNotIn('__NOTE_MONTH__', ai_notes.build_messages('restaurant', '', '')[0]['content'])
+
 
 if __name__ == '__main__':
     unittest.main()
