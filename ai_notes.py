@@ -103,7 +103,7 @@ TEMPLATES = {
         '[n]은 해당 페이지가 주장을 직접 뒷받침할 때만 붙이며, 제품 소개 페이지로 비교·우열·효과를 주장하지 않는다. '
         '검색 근거가 있으면 미확인으로 쓰지 않는다. 가격은 출처 범위 전체를 축소 없이 쓴다. '
         '가격·영업시간·별 개수 등 시점 의존 정보에는 확인 시점: __NOTE_MONTH__을 쓴다.\n'
-        '- 협찬·체험단 여부는 판단하지 말고 코드 검사 결과를 따른다고만 쓴다. 바이럴 여부를 단정하지 마라.\n'
+        '- 검색 결과에서 직접 확인되지 않은 광고 표기를 지어내지 마라.\n'
         '- 후기 분석 시 극찬 상위 10%와 악의적·감정적 혹평 하위 10%를 제외한 '
         '반복되는 중립·실방문 평가(맛·양·가격·대기·응대)만 종합한다.\n'
         '- 아래 5개 섹션 제목과 순서를 고정하라(복수 매장일 때는 각 매장 아래 동일 항목을 짧은 불릿으로 배치).\n\n'
@@ -115,7 +115,7 @@ TEMPLATES = {
         '## 객관 후기 종합\n'
         '(양극단 10% 제외 취지: 반복 확인되는 강점과 아쉬운 점을 균형 있게 3~4줄. 부정 후기 미확보 시 미확보로 명시)\n'
         '## 바이럴·홍보 신호 점검\n'
-        '(협찬·체험단 여부는 코드 검사 결과를 따른다고만 쓰고 판단하지 않는다. 바이럴 여부를 단정하지 않는다.)\n'
+        '협찬·체험단 여부는 이 노트 하단 \'확인된 체험단 신호(코드 검사)\'를 따른다. 모델은 판단하지 않는다.\n'
         '## 한 줄 결론\n'
         '(실력 대비 추천 여부 또는 방문 전 확인할 핵심 변수 1~2줄)\n'
         '## 근거 수준\n'
@@ -281,12 +281,12 @@ def _scan_source(index, url):
         req = Request(url, headers={'User-Agent': 'LinkCollect/1.0 (source signal check)'})
         with build_opener(_SafeRedirectHandler()).open(req, timeout=15) as response:
             raw = response.read(SCAN_MAX_BYTES + 1)[:SCAN_MAX_BYTES]
-        text = html.unescape(raw.decode('utf-8', 'replace'))
-        text = re.sub(r'<[^>]*>', ' ', text)
+        raw_text = html.unescape(raw.decode('utf-8', 'replace'))
+        text = re.sub(r'<[^>]*>', ' ', raw_text)
         folded = text.casefold()
         signals = []
         for signal in DOMAIN_SIGNALS:
-            if signal.casefold() in (url + ' ' + text).casefold():
+            if signal.casefold() in (url + ' ' + raw_text).casefold():
                 signals.append('도메인 신호: ' + signal)
         for phrase in PHRASE_SIGNALS:
             start = 0
@@ -328,9 +328,11 @@ def scan_experience_signals(sources):
 def _append_experience_signals(body, sources):
     try:
         signals, succeeded, total = scan_experience_signals(sources)
-        lines = ['### 확인된 체험단 신호 (코드 검사)']
+        lines = ['### 확인된 체험단 신호 (코드 검사, 전체 출처 기준)']
         for index, found in sorted(signals.items()):
-            lines.extend('- [{}] {}'.format(index, signal) for signal in found)
+            host = urlparse(str(sources[index - 1])).hostname if 0 < index <= len(sources) else None
+            suffix = ' ({})'.format(host) if host else ''
+            lines.extend('- [{}] {}{}'.format(index, signal, suffix) for signal in found)
         if not signals:
             lines.append('- 인용 페이지에서 체험단 신호 미검출 (열람 성공 {}/{})'.format(succeeded, total))
         return body.rstrip() + '\n\n' + '\n'.join(lines)

@@ -48,6 +48,12 @@
 
 ## 세션 기록 (최신이 위)
 
+### 2026-12-05 — Codex: 체험단 스캐너와 음식점 프롬프트 결함 수정
+- 변경: `ai_notes.py` 도메인 신호를 HTML 태그 제거 전 검사하고, 음식점 홍보 신호 섹션을 정해진 한 문장으로 고정했다. 스캔 결과 제목에 전체 출처 기준을 표시하고 각 결과 줄에 출처 호스트를 덧붙였다. `tests/test_ai_notes.py`에 HTML 속성 도메인·태그 내 문구 제외·전체 출처 기준/호스트 회귀 테스트를 추가했다.
+- 검증: `python3 -m unittest discover -s tests` — 74개 통과. `ai_notes.py`, `tests/test_ai_notes.py`의 `ast.parse(feature_version=(3, 9))` 및 `git diff --check` 통과.
+- 미실행: 외부 API, SSH, 서버 배포, push.
+- 미해결/위험: 출처 페이지의 크기·접근 제한 때문에 코드 스캔 신호를 놓칠 수 있으며, 신호 자체는 협찬 사실 확정이 아니다.
+
 ### 2026-12-05 — Codex: 음식점 체험단 신호 코드 검사
 - 변경: `ai_notes.py` 공용 노트 생성 경로에 restaurant 한정 HTTPS 출처 스캐너 추가. 출처 최대 10개, 본문 최대 1.5 MiB, 요청 15초·전체 20초·병렬 4개, URL/리다이렉트 공인 IP 검사, 네이버 블로그 모바일 주소 재시도. 5개 템플릿에 직접 근거 인용·모델 지식 표시·시점 의존 정보 규칙을 반영하고 restaurant의 협찬/바이럴 판정을 코드 검사로 제한.
 - 검증: `python3 -m unittest discover -s tests` — 72개 통과(기존 67개 + 추가 5개). `ai_notes.py`, `tests/test_ai_notes.py` Python 3.9 AST 검사 통과, `git diff --check` 통과. 스캐너 테스트 네트워크는 mock 처리.
