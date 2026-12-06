@@ -48,6 +48,12 @@
 
 ## 세션 기록 (최신이 위)
 
+### 2026-12-06 — Codex: 파일럿 v3 교차감사 후 개발·보안 노트만 허용
+- 변경: `ai_notes.py`에 허용 kind(`development`, `security`)를 두고 음식점·카페·목록·일반 노트 생성을 차단했다. 백필·파일럿·파이프라인은 공통 `note_kind()` 판정을 사용하며, 화면 조회도 비허용 kind의 기존 노트를 숨긴다. 노트 제목 아래 AI 웹 보강 안내를 이스케이프해 표시한다. 스캐너는 페이지 URL·HTML 속성·URL 문자열에서 호스트를 추출해 `revu.net`·`weble.net` 및 서브도메인만 도메인 신호로 인정한다. 개발·보안 템플릿에 공식 도메인·홍보 페이지·숫자 보존·미확인 문구 규칙을 추가했다.
+- 검증: `python3 -m unittest discover -s tests` — 77개 통과. 변경 Python 6개 `ast.parse(feature_version=(3, 9))`, `git diff --check` 통과. 백필 dry-run에서 개발 job 1건 포함, 음식점 job 제외 확인.
+- 미실행: 외부 API, 파일럿 실행, SSH, 서버 배포, push.
+- 위험: 도메인 신호는 `revu.net`과 `weble.net`만 호스트 기준으로 판정한다. 기타 과거 문자열 신호를 도메인으로 사용할 실제 호스트는 확인하지 않아 포함하지 않았다.
+
 ### 2026-12-05 — Codex: 체험단 스캐너와 음식점 프롬프트 결함 수정
 - 변경: `ai_notes.py` 도메인 신호를 HTML 태그 제거 전 검사하고, 음식점 홍보 신호 섹션을 정해진 한 문장으로 고정했다. 스캔 결과 제목에 전체 출처 기준을 표시하고 각 결과 줄에 출처 호스트를 덧붙였다. `tests/test_ai_notes.py`에 HTML 속성 도메인·태그 내 문구 제외·전체 출처 기준/호스트 회귀 테스트를 추가했다.
 - 검증: `python3 -m unittest discover -s tests` — 74개 통과. `ai_notes.py`, `tests/test_ai_notes.py`의 `ast.parse(feature_version=(3, 9))` 및 `git diff --check` 통과.

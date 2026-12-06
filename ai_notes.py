@@ -19,10 +19,11 @@ SEARCH_REQUEST_FEE_ESTIMATE = 0.005
 INPUT_COST_PER_MILLION_ESTIMATE = 3.0
 OUTPUT_COST_PER_MILLION_ESTIMATE = 15.0
 LIST_TYPES = ('multi_item_list', 'ranked_table', 'place_list')
+ENABLED_NOTE_KINDS = ('development', 'security')
 SCAN_MAX_SOURCES = 10
 SCAN_MAX_BYTES = 1572864
 SCAN_TOTAL_TIMEOUT = 20
-DOMAIN_SIGNALS = ('revu.net', 'weble.net', 'reviewplace', 'dinnerqueen', '디너의여왕', 'cometoplay', '레뷰', '위블')
+DOMAIN_SIGNALS = ('revu.net', 'weble.net')
 PHRASE_SIGNALS = ('소정의 원고료', '제공받아', '제공 받아', '협찬', '체험단', '서포터즈')
 NEGATIVE_CONTEXT = ('협찬 없', '협찬 받지', '광고 아님')
 TEMPLATES = {
@@ -38,7 +39,11 @@ TEMPLATES = {
         '- 검색 결과에서 직접 확인되지 않은 사실 문장은 문장 끝에 (모델 지식, 미확인)을 붙이고 [n]을 붙이지 않는다. '
         '[n]은 해당 페이지가 주장을 직접 뒷받침할 때만 붙이며, 제품 소개 페이지로 비교·우열·효과를 주장하지 않는다. '
         '검색 결과에 근거가 있으면 미확인으로 쓰지 않는다.\n'
-        '- 가격·영업시간·별 개수 등 시점 의존 정보에는 확인 시점: __NOTE_MONTH__을 쓴다. '
+        '- 제품의 공식 도메인에 있는 문서만 공식 문서라고 부른다. 서드파티·비공식 페이지는 비공식 자료로 표기하거나 사실 근거로 쓰지 않는다. '
+        '제품 소개·홍보 페이지 하나만으로 비교·우열·효과·성능을 주장하지 않는다. '
+        '원문에 명시된 숫자·구성을 다른 값으로 바꿔 쓰지 않는다. 다르다고 판단하면 원문 값을 먼저 적고 차이를 별도 문장으로 쓴다. '
+        '근거가 있는데 (모델 지식, 미확인)을 쓰지 말고, 근거가 없을 때만 쓴다.\n'
+        '- 가격·버전·별 개수 등 시점 의존 정보에만 확인 시점: __NOTE_MONTH__을 쓴다. '
         '가격은 출처의 범위 전체를 축소 없이 쓴다. 원문과 다르면 (불일치)로 표기한다.\n'
         '- 아래 5개 섹션 제목과 순서를 고정하고 다른 섹션을 추가하지 마라.\n\n'
         '출력 형식:\n'
@@ -64,7 +69,12 @@ TEMPLATES = {
         '번호는 검색 API 출처 배열 순서를 따르며, 하단에 출처 목록·URL을 다시 쓰지 마라.\n'
         '- 검색 결과에서 직접 확인되지 않은 사실 문장은 문장 끝에 (모델 지식, 미확인)을 붙이고 [n]을 붙이지 않는다. '
         '[n]은 해당 페이지가 주장을 직접 뒷받침할 때만 붙이며, 제품 소개 페이지로 비교·우열·효과를 주장하지 않는다. '
-        '검색 근거가 있으면 미확인으로 쓰지 않는다. 가격·영업시간·별 개수 등 시점 의존 정보에는 확인 시점: __NOTE_MONTH__을 쓰고, '
+        '검색 근거가 있으면 미확인으로 쓰지 않는다. 제품의 공식 도메인에 있는 문서만 공식 문서라고 부른다. '
+        '서드파티·비공식 페이지는 비공식 자료로 표기하거나 사실 근거로 쓰지 않는다. '
+        '제품 소개·홍보 페이지 하나만으로 비교·우열·효과·성능을 주장하지 않는다. '
+        '원문에 명시된 숫자·구성을 다른 값으로 바꿔 쓰지 않는다. 다르다고 판단하면 원문 값을 먼저 적고 차이를 별도 문장으로 쓴다. '
+        '근거가 있는데 (모델 지식, 미확인)을 쓰지 말고, 근거가 없을 때만 쓴다. '
+        '가격·버전·별 개수 등 시점 의존 정보에만 확인 시점: __NOTE_MONTH__을 쓰고, '
         '가격은 출처 범위 전체를 축소 없이 쓴다. 원문 과장·오류는 (불일치)로 표기한다.\n'
         '- 안전 경계선(엄수): '
         '실제 보안 도구명·오픈소스 프로젝트명, 취약점·기법의 기술적 작동 원리, '
@@ -200,12 +210,12 @@ def note_kind(category, category_group, structure_type):
     if 'investment' in category or '투자' in category:
         return ''
     if category in ('development', 'security'):
-        return category
-    if category_group == '음식점':
-        return 'restaurant'
+        return category if category in ENABLED_NOTE_KINDS else ''
+    if category_group in ('음식점', '카페'):
+        return 'restaurant' if 'restaurant' in ENABLED_NOTE_KINDS else ''
     if structure_type in LIST_TYPES:
-        return 'list'
-    return 'general'
+        return 'list' if 'list' in ENABLED_NOTE_KINDS else ''
+    return 'general' if 'general' in ENABLED_NOTE_KINDS else ''
 
 
 def should_analyze(content, completeness_note):
@@ -285,8 +295,18 @@ def _scan_source(index, url):
         text = re.sub(r'<[^>]*>', ' ', raw_text)
         folded = text.casefold()
         signals = []
+        urls = [url] + re.findall(r'''(?i)\b[\w:-]+\s*=\s*["']((?:https?:)?//[^"']+)["']''', raw_text)
+        urls += re.findall(r'''(?i)https?://[^\s"'<>]+''', raw_text)
+        hosts = set()
+        for candidate in urls:
+            try:
+                host = urlparse(urljoin(url, html.unescape(candidate))).hostname
+                if host:
+                    hosts.add(host.lower().rstrip('.'))
+            except ValueError:
+                pass
         for signal in DOMAIN_SIGNALS:
-            if signal.casefold() in (url + ' ' + raw_text).casefold():
+            if any(host == signal or host.endswith('.' + signal) for host in hosts):
                 signals.append('도메인 신호: ' + signal)
         for phrase in PHRASE_SIGNALS:
             start = 0
@@ -341,7 +361,8 @@ def _append_experience_signals(body, sources):
 
 
 def job_category_group(db, job_id):
-    return '음식점' if db.execute("SELECT 1 FROM place_sources ps JOIN places p ON p.id=ps.place_id WHERE ps.job_id=? AND p.category_group='음식점' LIMIT 1", (job_id,)).fetchone() else ''
+    row = db.execute("SELECT p.category_group FROM place_sources ps JOIN places p ON p.id=ps.place_id WHERE ps.job_id=? AND p.category_group IN ('음식점','카페') LIMIT 1", (job_id,)).fetchone()
+    return row[0] if row else ''
 
 
 def _faithful_note(source, note):
@@ -363,7 +384,7 @@ def _usage(response):
 def run_note(config, job, api_json_fn):
     kind = note_kind(job.get('category'), job.get('category_group'), job.get('structure_type'))
     content = source_content(job)
-    if not kind or not should_analyze(content, job.get('completeness_note')):
+    if not kind or kind not in ENABLED_NOTE_KINDS or not should_analyze(content, job.get('completeness_note')):
         return {'status': 'skipped', 'error': '', 'kind': kind, 'body': '', 'sources': [], 'usage': {}, 'cost_estimate': 0}
     response = {}
     try:
@@ -398,7 +419,7 @@ def run_note(config, job, api_json_fn):
 def generate(db, job, api_json, config, force=False):
     kind = note_kind(job.get('category'), job.get('category_group'), job.get('structure_type'))
     content = source_content(job)
-    if not kind or not should_analyze(content, job.get('completeness_note')):
+    if not kind or kind not in ENABLED_NOTE_KINDS or not should_analyze(content, job.get('completeness_note')):
         return False
     now = utc_now()
     existing = db.execute('SELECT status,updated_at FROM ai_notes WHERE job_id=?', (job['id'],)).fetchone()

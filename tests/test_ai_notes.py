@@ -40,7 +40,11 @@ class AiNotesTests(unittest.TestCase):
         ai_notes.ensure_schema(self.db)
         cols = {r['name'] for r in self.db.execute('PRAGMA table_info(ai_notes)')}
         self.assertTrue({'usage', 'attempts'}.issubset(cols))
-        self.assertEqual(ai_notes.note_kind('travel', '', 'place_list'), 'list')
+        self.assertEqual(ai_notes.note_kind('travel', '', 'place_list'), '')
+        self.assertEqual(ai_notes.note_kind('travel', '', 'single_topic'), '')
+        self.assertEqual(ai_notes.note_kind('travel', '음식점', 'single_topic'), '')
+        self.assertEqual(ai_notes.note_kind('travel', '카페', 'single_topic'), '')
+        self.assertEqual(ai_notes.note_kind('development', '', 'single_topic'), 'development')
         self.assertEqual(ai_notes.note_kind('investment', '', 'single_topic'), '')
         self.assertTrue(ai_notes.should_analyze('short', ''))
 
@@ -110,11 +114,19 @@ class AiNotesTests(unittest.TestCase):
         self.db.executescript('''CREATE TABLE knowledge_sources(job_id TEXT,knowledge_id TEXT);
             INSERT INTO knowledge_sources VALUES('j1','k1');
             INSERT INTO ai_notes(job_id,kind,body,sources,status,created_at,updated_at)
-            VALUES('j1','general','note','["https://a.test"]','done','x','x');''')
+            VALUES('j1','development','note','["https://a.test"]','done','x','x');''')
         got = linkcollect_app._archive_ai_notes(self.db, 'knowledge_sources', 'knowledge_id', 'k1')
         self.assertEqual(got[0]['sources'], ['https://a.test'])
         with self.assertRaises(ValueError):
             linkcollect_app._archive_ai_notes(self.db, 'jobs; DROP TABLE jobs', 'id', 'x')
+
+    def test_archive_hides_disabled_restaurant_notes(self):
+        import linkcollect_app
+        self.db.executescript('''CREATE TABLE knowledge_sources(job_id TEXT,knowledge_id TEXT);
+            INSERT INTO knowledge_sources VALUES('j1','k1');
+            INSERT INTO ai_notes(job_id,kind,body,sources,status,created_at,updated_at)
+            VALUES('j1','restaurant','hidden','[]','done','x','x');''')
+        self.assertEqual(linkcollect_app._archive_ai_notes(self.db, 'knowledge_sources', 'knowledge_id', 'k1'), [])
 
     def test_app_pipeline_daily_cap_prevents_api_call(self):
         import linkcollect_pipeline as pipeline
@@ -205,6 +217,30 @@ class AiNotesTests(unittest.TestCase):
             self.assertIn('valid2', output.getvalue())
             self.assertNotIn('invest', output.getvalue())
 
+    def test_backfill_dry_run_counts_development_and_security_not_restaurant(self):
+        import scripts.backfill_ai_notes as backfill
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / 'db.sqlite3'
+            conn = sqlite3.connect(db_path)
+            conn.executescript("""CREATE TABLE jobs(id TEXT PRIMARY KEY,text TEXT,created_at TEXT);
+                CREATE TABLE analyses(job_id TEXT,title TEXT,category TEXT,summary TEXT,cleaned_content TEXT,
+                    completeness_note TEXT,structure_type TEXT,location_name TEXT,location_address TEXT);
+                CREATE TABLE places(id TEXT,category_group TEXT); CREATE TABLE place_sources(job_id TEXT,place_id TEXT);
+                INSERT INTO jobs VALUES('dev','x','1'),('restaurant','x','2'),('cafe','x','3');
+                INSERT INTO analyses VALUES('dev','','development','','short','','single_topic','',''),
+                    ('restaurant','','travel','','short','','single_topic','Restaurant','Seoul'),
+                    ('cafe','','travel','','short','','single_topic','Cafe','Seoul');
+                INSERT INTO places VALUES('p1','음식점'),('p2','카페');
+                INSERT INTO place_sources VALUES('restaurant','p1'),('cafe','p2');""")
+            conn.close()
+            output = io.StringIO()
+            with mock.patch.object(sys, 'argv', ['backfill_ai_notes', '--db', str(db_path)]), contextlib.redirect_stdout(output):
+                backfill.main()
+            self.assertIn('count=1 ', output.getvalue())
+            self.assertIn('dev', output.getvalue())
+            self.assertNotIn('restaurant', output.getvalue())
+            self.assertNotIn('cafe', output.getvalue())
+
     def test_backfill_stops_after_actual_cost_crosses_budget(self):
         import scripts.backfill_ai_notes as backfill
         with tempfile.TemporaryDirectory() as td:
@@ -237,7 +273,7 @@ class AiNotesTests(unittest.TestCase):
         self.assertIn('너는 일반 정보', msgs[0]['content'])
 
     def test_experience_scanner_domain_phrase_negation_and_ssrf(self):
-        response = io.BytesIO(('revu.net 협찬 없어요. 제공받아').encode('utf-8'))
+        response = io.BytesIO(('<img src="https://revu.net/image.jpg"> 협찬 없어요. 제공받아').encode('utf-8'))
         opener = mock.Mock()
         opener.open.return_value.__enter__ = mock.Mock(return_value=response)
         opener.open.return_value.__exit__ = mock.Mock(return_value=False)
@@ -269,6 +305,22 @@ class AiNotesTests(unittest.TestCase):
         self.assertIn('도메인 신호: revu.net', signals)
         self.assertFalse(any(signal.startswith('문구 신호') for signal in signals))
 
+    def test_experience_scanner_ignores_domain_names_in_json_and_matches_weble_image_host(self):
+        cases = (
+            ('{"naverReviewPlaceId":"abc"}', []),
+            ('<img data-src="https://cdn.weble.net/image.jpg">', ['도메인 신호: weble.net']),
+        )
+        for body, expected in cases:
+            response = io.BytesIO(body.encode('utf-8'))
+            opener = mock.Mock()
+            opener.open.return_value.__enter__ = mock.Mock(return_value=response)
+            opener.open.return_value.__exit__ = mock.Mock(return_value=False)
+            with mock.patch.object(ai_notes, '_safe_https_url', return_value=True), \
+                    mock.patch.object(ai_notes, 'build_opener', return_value=opener):
+                _, signals, opened = ai_notes._scan_source(1, 'https://tabling.co.kr/post')
+            self.assertTrue(opened)
+            self.assertEqual([signal for signal in signals if signal.startswith('도메인 신호:')], expected)
+
     def test_experience_scan_footer_uses_all_sources_heading_and_source_host(self):
         with mock.patch.object(ai_notes, 'scan_experience_signals', return_value=(
                 {4: ['도메인 신호: revu.net']}, 4, 4)):
@@ -291,13 +343,11 @@ class AiNotesTests(unittest.TestCase):
         self.assertEqual(opener.open.call_args_list[0].args[0].full_url, 'https://m.blog.naver.com/id/123')
         self.assertEqual(result[2], 10)
 
-    def test_restaurant_scan_exception_does_not_prevent_persistence(self):
+    def test_restaurant_notes_are_disabled_before_generation(self):
         job = self.job(category='travel', category_group='음식점')
         with mock.patch.object(ai_notes, 'scan_experience_signals', side_effect=RuntimeError('scanner')):
-            self.assertTrue(ai_notes.generate(self.db, job, self.api(), {}))
-        row = self.db.execute('SELECT status,body FROM ai_notes').fetchone()
-        self.assertEqual(row['status'], 'done')
-        self.assertNotIn('확인된 체험단 신호', row['body'])
+            self.assertFalse(ai_notes.generate(self.db, job, self.api(), {}))
+        self.assertIsNone(self.db.execute('SELECT 1 FROM ai_notes').fetchone())
 
     def test_experience_scanner_runs_only_for_restaurants(self):
         with mock.patch.object(ai_notes, 'scan_experience_signals') as scan:
@@ -311,6 +361,12 @@ class AiNotesTests(unittest.TestCase):
             self.assertIn('[n]', system)
             self.assertIn('확인 시점: ' + ai_notes.datetime.now().strftime('%Y-%m'), system)
             self.assertIn('가격은', system)
+        for kind in ('development', 'security'):
+            system = ai_notes.TEMPLATES[kind]
+            self.assertIn('제품의 공식 도메인에 있는 문서만 공식 문서라고 부른다', system)
+            self.assertIn('제품 소개·홍보 페이지 하나만으로 비교·우열·효과·성능을 주장하지 않는다', system)
+            self.assertIn('원문에 명시된 숫자·구성을 다른 값으로 바꿔 쓰지 않는다', system)
+            self.assertIn('근거가 있는데 (모델 지식, 미확인)을 쓰지 말고, 근거가 없을 때만 쓴다', system)
         restaurant = ai_notes.TEMPLATES['restaurant']
         exact_rule = "협찬·체험단 여부는 이 노트 하단 '확인된 체험단 신호(코드 검사)'를 따른다. 모델은 판단하지 않는다."
         self.assertEqual(restaurant.split('## 바이럴·홍보 신호 점검\n')[1].split('\n## ')[0], exact_rule)
