@@ -45,7 +45,7 @@ def main():
             kind = ai_notes.note_kind(job.get('category'), job.get('category_group'), job.get('structure_type'))
             content = ai_notes.source_content(job)
             if kind and ai_notes.should_analyze(content, job.get('completeness_note')):
-                notes.append({'job_id': job_id, 'kind': kind, 'prompt': ai_notes.build_prompt(kind, job.get('title'), content, job.get('completeness_note')), '_job': job})
+                notes.append({'job_id': job_id, 'kind': kind, 'prompt': ai_notes.build_prompt(kind, job.get('title'), content, job.get('completeness_note')), 'sources_dead': [], '_job': job})
     db.close()
     config = {}
     if args.live:
@@ -68,7 +68,7 @@ def main():
     if args.live:
         output = Path(args.output)
         private_write(output.with_suffix('.json'), json.dumps({'notes': notes}, ensure_ascii=False, indent=2))
-        markdown = '\n'.join('## {}\n{}\n{}'.format(n['job_id'], n.get('body', ''), '\n'.join('- ' + u for u in n.get('sources', []))) for n in notes)
+        markdown = '\n'.join('## {}\nsources_dead: {}\n{}\n{}'.format(n['job_id'], json.dumps(n.get('sources_dead', [])), n.get('body', ''), '\n'.join('- [{}] {}'.format(i + 1, '(접속 불가)' if i + 1 in n.get('sources_dead', []) else u) for i, u in enumerate(n.get('sources', [])))) for n in notes)
         private_write(output.with_suffix('.md'), markdown)
 
 

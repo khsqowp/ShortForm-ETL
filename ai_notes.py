@@ -23,6 +23,8 @@ ENABLED_NOTE_KINDS = ('development', 'security')
 SCAN_MAX_SOURCES = 10
 SCAN_MAX_BYTES = 1572864
 SCAN_TOTAL_TIMEOUT = 20
+SOURCE_CHECK_MAX_BYTES = 200 * 1024
+SOURCE_CHECK_TOTAL_TIMEOUT = 20
 DOMAIN_SIGNALS = ('revu.net', 'weble.net')
 PHRASE_SIGNALS = ('소정의 원고료', '제공받아', '제공 받아', '협찬', '체험단', '서포터즈')
 NEGATIVE_CONTEXT = ('협찬 없', '협찬 받지', '광고 아님')
@@ -36,13 +38,15 @@ TEMPLATES = {
         '- 웹 검색 근거가 있는 문장 끝에만 [1], [2] 형식으로 인용 번호를 붙인다. '
         '번호는 검색 API가 제공하는 출처 배열 순서를 그대로 따르며, '
         '하단에 출처 목록이나 URL을 별도로 다시 쓰지 마라.\n'
-        '- 검색 결과에서 직접 확인되지 않은 사실 문장은 문장 끝에 (모델 지식, 미확인)을 붙이고 [n]을 붙이지 않는다. '
+        '- 검색 결과와 입력 원문 모두에 근거가 전혀 없는 사실 서술에만 문장 끝에 (모델 지식, 미확인)을 붙이고 [n]을 붙이지 않는다. '
         '[n]은 해당 페이지가 주장을 직접 뒷받침할 때만 붙이며, 제품 소개 페이지로 비교·우열·효과를 주장하지 않는다. '
         '검색 결과에 근거가 있으면 미확인으로 쓰지 않는다.\n'
         '- 제품의 공식 도메인에 있는 문서만 공식 문서라고 부른다. 서드파티·비공식 페이지는 비공식 자료로 표기하거나 사실 근거로 쓰지 않는다. '
         '제품 소개·홍보 페이지 하나만으로 비교·우열·효과·성능을 주장하지 않는다. '
         '원문에 명시된 숫자·구성을 다른 값으로 바꿔 쓰지 않는다. 다르다고 판단하면 원문 값을 먼저 적고 차이를 별도 문장으로 쓴다. '
         '근거가 있는데 (모델 지식, 미확인)을 쓰지 말고, 근거가 없을 때만 쓴다.\n'
+        '- 검색 결과 또는 입력 원문에 근거가 있으면 (모델 지식, 미확인)을 쓰지 마라. 원문에서 바로 확인되는 사실에도 쓰지 마라. 근거가 전혀 없는 서술에만 문장 끝에 붙이고, 권고·방어 팁 같은 일반 조언에는 붙이지 마라(사실 주장이 아니다).\n'
+        '- 원문의 불완전성 메모에 선언 개수와 확인 개수가 있으면 원문 숫자를 그대로 인용하고, 선언 개수와 실제 확인된 개별 항목 수를 구분해 써라.\n'
         '- 가격·버전·별 개수 등 시점 의존 정보에만 확인 시점: __NOTE_MONTH__을 쓴다. '
         '가격은 출처의 범위 전체를 축소 없이 쓴다. 원문과 다르면 (불일치)로 표기한다.\n'
         '- 아래 5개 섹션 제목과 순서를 고정하고 다른 섹션을 추가하지 마라.\n\n'
@@ -67,13 +71,15 @@ TEMPLATES = {
         '- 전체 분량은 공백 포함 1,200자 이내로 압축한다.\n'
         '- 웹 검색 근거가 있는 문장 끝에만 [1], [2] 형식으로 인용 번호를 붙인다. '
         '번호는 검색 API 출처 배열 순서를 따르며, 하단에 출처 목록·URL을 다시 쓰지 마라.\n'
-        '- 검색 결과에서 직접 확인되지 않은 사실 문장은 문장 끝에 (모델 지식, 미확인)을 붙이고 [n]을 붙이지 않는다. '
+        '- 검색 결과와 입력 원문 모두에 근거가 전혀 없는 사실 서술에만 문장 끝에 (모델 지식, 미확인)을 붙이고 [n]을 붙이지 않는다. '
         '[n]은 해당 페이지가 주장을 직접 뒷받침할 때만 붙이며, 제품 소개 페이지로 비교·우열·효과를 주장하지 않는다. '
         '검색 근거가 있으면 미확인으로 쓰지 않는다. 제품의 공식 도메인에 있는 문서만 공식 문서라고 부른다. '
         '서드파티·비공식 페이지는 비공식 자료로 표기하거나 사실 근거로 쓰지 않는다. '
         '제품 소개·홍보 페이지 하나만으로 비교·우열·효과·성능을 주장하지 않는다. '
         '원문에 명시된 숫자·구성을 다른 값으로 바꿔 쓰지 않는다. 다르다고 판단하면 원문 값을 먼저 적고 차이를 별도 문장으로 쓴다. '
         '근거가 있는데 (모델 지식, 미확인)을 쓰지 말고, 근거가 없을 때만 쓴다. '
+        '검색 결과 또는 입력 원문에 근거가 있으면 (모델 지식, 미확인)을 쓰지 마라. 원문에서 바로 확인되는 사실에도 쓰지 마라. 근거가 전혀 없는 서술에만 문장 끝에 붙이고, 권고·방어 팁 같은 일반 조언에는 붙이지 마라(사실 주장이 아니다). '
+        '원문의 불완전성 메모에 선언 개수와 확인 개수가 있으면 원문 숫자를 그대로 인용하고, 선언 개수와 실제 확인된 개별 항목 수를 구분해 써라. '
         '가격·버전·별 개수 등 시점 의존 정보에만 확인 시점: __NOTE_MONTH__을 쓰고, '
         '가격은 출처 범위 전체를 축소 없이 쓴다. 원문 과장·오류는 (불일치)로 표기한다.\n'
         '- 안전 경계선(엄수): '
@@ -109,11 +115,13 @@ TEMPLATES = {
         '매장당 300자, 전체 1,500자 이내로 압축한다.\n'
         '- 웹 검색 근거가 있는 문장 끝에만 [1], [2] 형식으로 인용 번호를 붙인다. '
         '번호는 검색 API 출처 배열 순서를 따르며, 하단에 출처 목록·URL을 다시 쓰지 마라.\n'
-        '- 검색 결과에서 직접 확인되지 않은 사실 문장은 문장 끝에 (모델 지식, 미확인)을 붙이고 [n]을 붙이지 않는다. '
+        '- 검색 결과와 입력 원문 모두에 근거가 전혀 없는 사실 서술에만 문장 끝에 (모델 지식, 미확인)을 붙이고 [n]을 붙이지 않는다. '
         '[n]은 해당 페이지가 주장을 직접 뒷받침할 때만 붙이며, 제품 소개 페이지로 비교·우열·효과를 주장하지 않는다. '
         '검색 근거가 있으면 미확인으로 쓰지 않는다. 가격은 출처 범위 전체를 축소 없이 쓴다. '
         '가격·영업시간·별 개수 등 시점 의존 정보에는 확인 시점: __NOTE_MONTH__을 쓴다.\n'
         '- 검색 결과에서 직접 확인되지 않은 광고 표기를 지어내지 마라.\n'
+        '- 검색 결과 또는 입력 원문에 근거가 있으면 (모델 지식, 미확인)을 쓰지 마라. 원문에서 바로 확인되는 사실에도 쓰지 마라. 근거가 전혀 없는 서술에만 문장 끝에 붙이고, 권고·방어 팁 같은 일반 조언에는 붙이지 마라(사실 주장이 아니다).\n'
+        '- 원문의 불완전성 메모에 선언 개수와 확인 개수가 있으면 원문 숫자를 그대로 인용하고, 선언 개수와 실제 확인된 개별 항목 수를 구분해 써라.\n'
         '- 후기 분석 시 극찬 상위 10%와 악의적·감정적 혹평 하위 10%를 제외한 '
         '반복되는 중립·실방문 평가(맛·양·가격·대기·응대)만 종합한다.\n'
         '- 아래 5개 섹션 제목과 순서를 고정하라(복수 매장일 때는 각 매장 아래 동일 항목을 짧은 불릿으로 배치).\n\n'
@@ -141,11 +149,13 @@ TEMPLATES = {
         '검색으로 확인된 대표 후보나 핵심 기준만 간결히 정리한다.\n'
         '- 웹 검색 근거가 있는 문장 끝에만 [1], [2] 형식으로 인용 번호를 붙인다. '
         '번호는 검색 API 출처 배열 순서를 따르며, 하단에 출처 목록·URL을 다시 쓰지 마라.\n'
-        '- 검색 결과에서 직접 확인되지 않은 사실 문장은 문장 끝에 (모델 지식, 미확인)을 붙이고 [n]을 붙이지 않는다. '
+        '- 검색 결과와 입력 원문 모두에 근거가 전혀 없는 사실 서술에만 문장 끝에 (모델 지식, 미확인)을 붙이고 [n]을 붙이지 않는다. '
         '[n]은 해당 페이지가 주장을 직접 뒷받침할 때만 붙이며, 제품 소개 페이지로 비교·우열·효과를 주장하지 않는다. '
         '검색 근거가 있으면 미확인으로 쓰지 않는다. 가격은 출처 범위 전체를 축소 없이 쓴다. '
         '가격·영업시간·별 개수 등 시점 의존 정보에는 확인 시점: __NOTE_MONTH__을 쓴다. 원문과 다르면 (불일치)로 표기한다.\n'
         '- 아래 3개 섹션 제목과 순서를 고정하라.\n\n'
+        '- 검색 결과 또는 입력 원문에 근거가 있으면 (모델 지식, 미확인)을 쓰지 마라. 원문에서 바로 확인되는 사실에도 쓰지 마라. 근거가 전혀 없는 서술에만 문장 끝에 붙이고, 권고·방어 팁 같은 일반 조언에는 붙이지 마라(사실 주장이 아니다).\n'
+        '- 원문의 불완전성 메모에 선언 개수와 확인 개수가 있으면 원문 숫자를 그대로 인용하고, 선언 개수와 실제 확인된 개별 항목 수를 구분해 써라.\n'
         '출력 형식:\n'
         '## 항목별 보강·검증\n'
         '(원문 순서대로 `1. **항목명**` 형식. '
@@ -165,11 +175,13 @@ TEMPLATES = {
         '- 전체 분량은 공백 포함 1,200자 이내로 압축한다.\n'
         '- 웹 검색 근거가 있는 문장 끝에만 [1], [2] 형식으로 인용 번호를 붙인다. '
         '번호는 검색 API 출처 배열 순서를 따르며, 하단에 출처 목록·URL을 다시 쓰지 마라.\n'
-        '- 검색 결과에서 직접 확인되지 않은 사실 문장은 문장 끝에 (모델 지식, 미확인)을 붙이고 [n]을 붙이지 않는다. '
+        '- 검색 결과와 입력 원문 모두에 근거가 전혀 없는 사실 서술에만 문장 끝에 (모델 지식, 미확인)을 붙이고 [n]을 붙이지 않는다. '
         '[n]은 해당 페이지가 주장을 직접 뒷받침할 때만 붙이며, 제품 소개 페이지로 비교·우열·효과를 주장하지 않는다. '
         '검색 근거가 있으면 미확인으로 쓰지 않는다. 가격은 출처 범위 전체를 축소 없이 쓴다. '
         '가격·영업시간·별 개수 등 시점 의존 정보에는 확인 시점: __NOTE_MONTH__을 쓴다. 원문 주장이 다르면 (불일치)로 표기한다.\n'
         '- 만약 원문이 여러 매장·도구·항목을 나열한 목록이라면 각 항목별로 1~2줄씩 핵심 검증 사실만 구분해 적는다.\n'
+        '- 검색 결과 또는 입력 원문에 근거가 있으면 (모델 지식, 미확인)을 쓰지 마라. 원문에서 바로 확인되는 사실에도 쓰지 마라. 근거가 전혀 없는 서술에만 문장 끝에 붙이고, 권고·방어 팁 같은 일반 조언에는 붙이지 마라(사실 주장이 아니다).\n'
+        '- 원문의 불완전성 메모에 선언 개수와 확인 개수가 있으면 원문 숫자를 그대로 인용하고, 선언 개수와 실제 확인된 개별 항목 수를 구분해 써라.\n'
         '- 아래 4개 섹션 제목과 순서를 고정하라.\n\n'
         '출력 형식:\n'
         '## 배경 맥락 보강\n'
@@ -200,7 +212,8 @@ def ensure_schema(db):
     for name, definition in (('prompt_tokens', 'INTEGER NOT NULL DEFAULT 0'),
                              ('completion_tokens', 'INTEGER NOT NULL DEFAULT 0'),
                              ('usage', "TEXT NOT NULL DEFAULT '{}'"),
-                             ('attempts', 'INTEGER NOT NULL DEFAULT 0')):
+                             ('attempts', 'INTEGER NOT NULL DEFAULT 0'),
+                             ('sources_dead', "TEXT NOT NULL DEFAULT '[]'")):
         if name not in columns:
             db.execute('ALTER TABLE ai_notes ADD COLUMN {} {}'.format(name, definition))
 
@@ -279,6 +292,51 @@ class _SafeRedirectHandler(HTTPRedirectHandler):
         if not _safe_https_url(target):
             return None
         return super().redirect_request(req, fp, code, msg, headers, target)
+
+
+def _check_source(index, url):
+    try:
+        if not _safe_https_url(url):
+            return index, False
+        req = Request(url, headers={'User-Agent': 'LinkCollect/1.0 (source availability check)'})
+        with build_opener(_SafeRedirectHandler()).open(req, timeout=15) as response:
+            if getattr(response, 'status', response.getcode()) != 200:
+                return index, False
+            raw = response.read(SOURCE_CHECK_MAX_BYTES + 1)[:SOURCE_CHECK_MAX_BYTES]
+        text = html.unescape(raw.decode('utf-8', 'replace'))
+        title = re.search(r'<title\b[^>]*>(.*?)</title\s*>', text, re.I | re.S)
+        inspected = (title.group(1) if title else '') + ' ' + re.sub(r'<[^>]*>', ' ', text[:8192])
+        return index, bool(re.search(
+            r'page\s+not\s+found|\b404\b|페이지를\s*찾을\s*수\s*없|존재하지\s*않는\s*페이지',
+            html.unescape(inspected), re.I))
+    except Exception as exc:
+        code = getattr(exc, 'code', None)
+        try:
+            exc.close()
+        except Exception:
+            pass
+        return index, code in (404, 410)
+
+
+def check_dead_sources(sources):
+    indexed = [(i + 1, str(url)) for i, url in enumerate(sources)]
+    if not indexed:
+        return []
+    executor = ThreadPoolExecutor(max_workers=4)
+    futures = [executor.submit(_check_source, index, url) for index, url in indexed]
+    done, pending = wait(futures, timeout=SOURCE_CHECK_TOTAL_TIMEOUT)
+    dead = []
+    for future in done:
+        try:
+            index, is_dead = future.result()
+            if is_dead:
+                dead.append(index)
+        except Exception:
+            pass
+    for future in pending:
+        future.cancel()
+    executor.shutdown(wait=False, cancel_futures=True)
+    return sorted(dead)
 
 
 def _scan_source(index, url):
@@ -387,6 +445,8 @@ def run_note(config, job, api_json_fn):
     if not kind or kind not in ENABLED_NOTE_KINDS or not should_analyze(content, job.get('completeness_note')):
         return {'status': 'skipped', 'error': '', 'kind': kind, 'body': '', 'sources': [], 'usage': {}, 'cost_estimate': 0}
     response = {}
+    sources = []
+    sources_dead = []
     try:
         payload = {'model': NOTE_MODEL, 'max_tokens': NOTE_MAX_TOKENS,
                    'messages': build_messages(kind, job.get('title'), content, job.get('completeness_note')), 'temperature': 0.2}
@@ -397,6 +457,10 @@ def run_note(config, job, api_json_fn):
         raw = message.get('content') if isinstance(message, dict) else None
         body = raw if isinstance(raw, str) else ''
         sources = extract_sources(response)
+        try:
+            sources_dead = check_dead_sources(sources)
+        except Exception:
+            pass
         has_https = any(urlparse(url).scheme == 'https' and urlparse(url).netloc for url in sources)
         error = 'truncated' if response_truncated(response) else ''
         if not error and not _faithful_note(content, body):
@@ -408,15 +472,17 @@ def run_note(config, job, api_json_fn):
         if not error and kind == 'restaurant':
             body = _append_experience_signals(body, sources)
         return {'status': 'failed' if error else 'done', 'error': error, 'kind': kind,
-                'body': body if not error else '', 'sources': sources, 'usage': usage,
+                'body': body if not error else '', 'sources': sources, 'sources_dead': sources_dead, 'usage': usage,
                 'prompt_tokens': pt, 'completion_tokens': ct, 'cost_estimate': cost}
     except Exception as exc:
         usage, pt, ct, cost = _usage(response)
-        return {'status': 'failed', 'error': type(exc).__name__, 'kind': kind, 'body': '', 'sources': [],
+        return {'status': 'failed', 'error': type(exc).__name__, 'kind': kind, 'body': '', 'sources': sources,
+                'sources_dead': sources_dead,
                 'usage': usage, 'prompt_tokens': pt, 'completion_tokens': ct, 'cost_estimate': cost}
 
 
 def generate(db, job, api_json, config, force=False):
+    ensure_schema(db)
     kind = note_kind(job.get('category'), job.get('category_group'), job.get('structure_type'))
     content = source_content(job)
     if not kind or kind not in ENABLED_NOTE_KINDS or not should_analyze(content, job.get('completeness_note')):
@@ -431,15 +497,16 @@ def generate(db, job, api_json, config, force=False):
                 return False
         except (TypeError, ValueError):
             return False
-    db.execute("""INSERT INTO ai_notes(job_id,kind,status,error,cost_estimate,created_at,updated_at,body,sources,model,usage,prompt_tokens,completion_tokens)
-        VALUES(?,?,'pending','',0,?,?,'','[]','','{}',0,0) ON CONFLICT(job_id) DO UPDATE SET kind=excluded.kind,
-        status='pending',error='',body='',sources='[]',model='',usage='{}',prompt_tokens=0,completion_tokens=0,
+    db.execute("""INSERT INTO ai_notes(job_id,kind,status,error,cost_estimate,created_at,updated_at,body,sources,sources_dead,model,usage,prompt_tokens,completion_tokens)
+        VALUES(?,?,'pending','',0,?,?,'','[]','[]','','{}',0,0) ON CONFLICT(job_id) DO UPDATE SET kind=excluded.kind,
+        status='pending',error='',body='',sources='[]',sources_dead='[]',model='',usage='{}',prompt_tokens=0,completion_tokens=0,
         cost_estimate=0,updated_at=excluded.updated_at""", (job['id'], kind, now, now))
     db.commit()
     result = run_note(config, job, api_json)
-    db.execute("""UPDATE ai_notes SET body=?,sources=?,model=?,status=?,error=?,usage=?,prompt_tokens=?,
+    db.execute("""UPDATE ai_notes SET body=?,sources=?,sources_dead=?,model=?,status=?,error=?,usage=?,prompt_tokens=?,
         completion_tokens=?,cost_estimate=?,attempts=attempts+1,updated_at=? WHERE job_id=?""",
-        (result['body'], json.dumps(result['sources'], ensure_ascii=False), NOTE_MODEL if result['usage'] else '',
+        (result['body'], json.dumps(result['sources'], ensure_ascii=False),
+         json.dumps(result.get('sources_dead', [])), NOTE_MODEL if result['usage'] else '',
          result['status'] if result['status'] != 'skipped' else 'failed', result['error'] or ('skipped' if result['status'] == 'skipped' else ''),
          json.dumps(result['usage'], ensure_ascii=False), result.get('prompt_tokens', 0), result.get('completion_tokens', 0),
          result['cost_estimate'], utc_now(), job['id']))

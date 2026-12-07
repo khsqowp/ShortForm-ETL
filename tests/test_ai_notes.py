@@ -39,7 +39,7 @@ class AiNotesTests(unittest.TestCase):
     def test_schema_and_kind_gates(self):
         ai_notes.ensure_schema(self.db)
         cols = {r['name'] for r in self.db.execute('PRAGMA table_info(ai_notes)')}
-        self.assertTrue({'usage', 'attempts'}.issubset(cols))
+        self.assertTrue({'usage', 'attempts', 'sources_dead'}.issubset(cols))
         self.assertEqual(ai_notes.note_kind('travel', '', 'place_list'), '')
         self.assertEqual(ai_notes.note_kind('travel', '', 'single_topic'), '')
         self.assertEqual(ai_notes.note_kind('travel', '음식점', 'single_topic'), '')
@@ -57,10 +57,13 @@ class AiNotesTests(unittest.TestCase):
             self.assertFalse(ai_notes._faithful_note('원문', bad))
 
     def test_generation_persists_usage_sources_and_prompt_roles(self):
-        api = self.api()
-        self.assertTrue(ai_notes.generate(self.db, self.job(), api, {}))
+        api = self.api(citations=['https://a.test', 'https://b.test', 'https://c.test'])
+        with mock.patch.object(ai_notes, 'check_dead_sources', return_value=[1]):
+            self.assertTrue(ai_notes.generate(self.db, self.job(), api, {}))
         row = self.db.execute('SELECT * FROM ai_notes').fetchone()
         self.assertEqual(row['status'], 'done')
+        self.assertEqual(json.loads(row['sources_dead']), [1])
+        self.assertEqual(json.loads(row['sources']), ['https://a.test', 'https://b.test', 'https://c.test'])
         self.assertEqual(row['prompt_tokens'], 100)
         self.assertGreater(row['cost_estimate'], ai_notes.SEARCH_REQUEST_FEE_ESTIMATE)
         self.assertEqual(len(api.call_args.args[2]['messages']), 2)
@@ -102,6 +105,60 @@ class AiNotesTests(unittest.TestCase):
         app = Path(ai_notes.__file__).with_name('linkcollect_app.py').read_text()
         self.assertIn('[${i+1}]', app)
         self.assertIn("x.protocol==='https:'", app)
+
+    def test_dead_source_check_detects_http_404_and_soft_404_without_shifting_indexes(self):
+        import urllib.error
+        class Page:
+            status = 200
+            def __init__(self, body): self.body = body
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def getcode(self): return self.status
+            def read(self, size): return self.body
+        def open_page(req, timeout):
+            if req.full_url.endswith('/gone'):
+                raise urllib.error.HTTPError(req.full_url, 404, 'missing', {}, None)
+            if req.full_url.endswith('/gone410'):
+                raise urllib.error.HTTPError(req.full_url, 410, 'gone', {}, None)
+            if req.full_url.endswith('/soft'):
+                return Page(b'<html><title>Page not found</title><body>missing</body></html>')
+            return Page(b'<html><title>Available</title><body>content</body></html>')
+        with mock.patch.object(ai_notes, '_safe_https_url', return_value=True), \
+                mock.patch.object(ai_notes, 'build_opener', return_value=mock.Mock(open=open_page)):
+            self.assertEqual(ai_notes.check_dead_sources([
+                'https://example.test/gone', 'https://example.test/ok', 'https://example.test/soft',
+                'https://example.test/gone410']), [1, 3, 4])
+
+    def test_dead_source_check_leaves_timeout_and_other_http_errors_unmarked(self):
+        import urllib.error
+        def open_page(req, timeout):
+            if req.full_url.endswith('/timeout'):
+                raise TimeoutError()
+            raise urllib.error.HTTPError(req.full_url, 403, 'forbidden', {}, None)
+        with mock.patch.object(ai_notes, '_safe_https_url', return_value=True), \
+                mock.patch.object(ai_notes, 'build_opener', return_value=mock.Mock(open=open_page)):
+            self.assertEqual(ai_notes.check_dead_sources(['https://example.test/timeout', 'https://example.test/403']), [])
+
+    def test_generation_persists_when_source_checker_raises(self):
+        with mock.patch.object(ai_notes, 'check_dead_sources', side_effect=RuntimeError('offline')):
+            self.assertTrue(ai_notes.generate(self.db, self.job(), self.api(), {}))
+        row = self.db.execute('SELECT status,sources_dead FROM ai_notes').fetchone()
+        self.assertEqual((row['status'], json.loads(row['sources_dead'])), ('done', []))
+
+    def test_old_ai_notes_table_without_sources_dead_is_compatible(self):
+        import linkcollect_app
+        self.db.executescript('''DROP TABLE ai_notes;
+            CREATE TABLE ai_notes(job_id TEXT,kind TEXT,body TEXT,sources TEXT,model TEXT,created_at TEXT,
+                updated_at TEXT,status TEXT); CREATE TABLE knowledge_sources(job_id TEXT,knowledge_id TEXT);
+            INSERT INTO knowledge_sources VALUES('j1','k1');
+            INSERT INTO ai_notes VALUES('j1','development','note','["https://a.test"]','','x','x','done');''')
+        got = linkcollect_app._archive_ai_notes(self.db, 'knowledge_sources', 'knowledge_id', 'k1')
+        self.assertEqual(got[0]['sources_dead'], [])
+
+    def test_note_renderer_marks_dead_source_without_link_and_keeps_source_number(self):
+        app = Path(ai_notes.__file__).with_name('linkcollect_app.py').read_text()
+        self.assertIn("(Array.isArray(n.sources_dead)?n.sources_dead:[]).includes(i+1)", app)
+        self.assertIn('[${i+1}] (접속 불가)', app)
 
     def test_pending_age_retry_and_attempt_count(self):
         self.db.execute("INSERT INTO ai_notes(job_id,kind,status,created_at,updated_at) VALUES('j1','general','pending','2000','2000-01-01T00:00:00+00:00')")
@@ -367,6 +424,11 @@ class AiNotesTests(unittest.TestCase):
             self.assertIn('제품 소개·홍보 페이지 하나만으로 비교·우열·효과·성능을 주장하지 않는다', system)
             self.assertIn('원문에 명시된 숫자·구성을 다른 값으로 바꿔 쓰지 않는다', system)
             self.assertIn('근거가 있는데 (모델 지식, 미확인)을 쓰지 말고, 근거가 없을 때만 쓴다', system)
+        for kind in ('development', 'security', 'restaurant', 'list', 'general'):
+            system = ai_notes.TEMPLATES[kind]
+            self.assertIn('검색 결과 또는 입력 원문에 근거가 있으면', system)
+            self.assertIn('권고·방어 팁 같은 일반 조언에는 붙이지 마라', system)
+            self.assertIn('선언 개수와 실제 확인된 개별 항목 수를 구분해 써라', system)
         restaurant = ai_notes.TEMPLATES['restaurant']
         exact_rule = "협찬·체험단 여부는 이 노트 하단 '확인된 체험단 신호(코드 검사)'를 따른다. 모델은 판단하지 않는다."
         self.assertEqual(restaurant.split('## 바이럴·홍보 신호 점검\n')[1].split('\n## ')[0], exact_rule)

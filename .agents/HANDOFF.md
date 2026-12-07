@@ -48,6 +48,12 @@
 
 ## 세션 기록 (최신이 위)
 
+### 2026-12-07 — Codex: AI 노트 출처 상태와 프롬프트 보정
+- 변경: `ai_notes.py`에 SSRF 방어 HTTPS 출처 확인(4개 병렬, 전체 20초, 개별 15초, 본문 200KB)을 공용 노트 경로에 추가하고 `sources_dead` JSON 정수 배열을 idempotent 스키마 변경으로 저장했다. 출처 배열은 유지한다. `linkcollect_app.py`는 오래된 DB 스키마도 읽고 죽은 출처 번호를 `[n] (접속 불가)`로 표시한다. 파일럿 JSON/MD에도 `sources_dead`를 기록한다. 다섯 템플릿의 미확인 표기·불완전성 메모 규칙을 구체화했다.
+- 검증: `python3 -m unittest discover -s tests` — 82개 통과. 네트워크 검사는 전부 mock. 변경 Python 4개 `ast.parse(feature_version=(3, 9))`, `git diff --check` 통과.
+- 미실행: 외부 API, SSH, 서버 배포, push. 로컬 커밋만 생성.
+- 위험: HTTP 200 응답의 soft-404 탐지는 지정된 제목/본문 앞부분 문자열에 한정되며 사이트가 다른 문구를 쓰면 검출하지 못할 수 있다. 출처 확인의 최대 대기 20초와 기존 음식점 신호 스캐너의 20초 상한은 순차 합계 40초다.
+
 ### 2026-12-06 — Codex: 파일럿 v3 교차감사 후 개발·보안 노트만 허용
 - 변경: `ai_notes.py`에 허용 kind(`development`, `security`)를 두고 음식점·카페·목록·일반 노트 생성을 차단했다. 백필·파일럿·파이프라인은 공통 `note_kind()` 판정을 사용하며, 화면 조회도 비허용 kind의 기존 노트를 숨긴다. 노트 제목 아래 AI 웹 보강 안내를 이스케이프해 표시한다. 스캐너는 페이지 URL·HTML 속성·URL 문자열에서 호스트를 추출해 `revu.net`·`weble.net` 및 서브도메인만 도메인 신호로 인정한다. 개발·보안 템플릿에 공식 도메인·홍보 페이지·숫자 보존·미확인 문구 규칙을 추가했다.
 - 검증: `python3 -m unittest discover -s tests` — 77개 통과. 변경 Python 6개 `ast.parse(feature_version=(3, 9))`, `git diff --check` 통과. 백필 dry-run에서 개발 job 1건 포함, 음식점 job 제외 확인.
