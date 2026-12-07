@@ -580,6 +580,48 @@ class AiNotesTests(unittest.TestCase):
         })
         self.assertAlmostEqual(cost_null_total, 0.003)
 
+    def test_usage_rejects_zero_and_over_one_dollar_costs_but_keeps_normal_cost(self):
+        for value in (0, -0.01, 1.01):
+            self.assertAlmostEqual(
+                ai_notes._usage({'usage': {'prompt_tokens': 10, 'cost': value}})[3],
+                ai_notes._estimate_cost(10, 0, True),
+            )
+        self.assertEqual(ai_notes._usage({'usage': {'cost': 0.0065}})[3], 0.0065)
+        self.assertEqual(ai_notes._usage({'usage': {
+            'cost': {'total_cost': None, 'input_tokens_cost': 0.001, 'output_tokens_cost': 0.002}
+        }})[3], 0.003)
+
+    def test_usage_token_overflow_is_bounded_and_generation_finishes_transaction(self):
+        self.db.commit()
+        response = self.api(usage={'prompt_tokens': 10 ** 30, 'completion_tokens': 10 ** 30})
+        self.assertTrue(ai_notes.generate(self.db, self.job(), response, {}))
+        row = self.db.execute('SELECT prompt_tokens,completion_tokens FROM ai_notes').fetchone()
+        self.assertEqual(tuple(row), (0, 0))
+        self.assertFalse(self.db.in_transaction)
+
+    def test_generate_final_update_failure_rolls_back_its_transaction(self):
+        self.db.commit()
+        self.db.execute("""CREATE TRIGGER fail_note_completion BEFORE UPDATE ON ai_notes
+            WHEN NEW.status='done' BEGIN SELECT RAISE(ABORT,'injected update failure'); END""")
+        self.db.commit()
+        with self.assertRaises(sqlite3.IntegrityError):
+            ai_notes.generate(self.db, self.job(), self.api(), {})
+        self.assertFalse(self.db.in_transaction)
+
+    def test_generate_detail_preserves_caller_transaction(self):
+        self.db.commit()
+        self.db.execute('BEGIN')
+        self.assertTrue(ai_notes.generate(self.db, self.job(), self.api(), {}))
+        self.assertTrue(self.db.in_transaction)
+        self.db.rollback()
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM ai_notes').fetchone()[0], 0)
+
+    def test_daily_max_invalid_values_warn_without_logging_value(self):
+        with self.assertLogs('root', level='WARNING') as logs:
+            self.assertEqual(ai_notes.daily_limits({'LINKCOLLECT_AI_NOTES_DAILY_MAX': '-9'})[0], ai_notes.DAILY_MAX)
+        self.assertEqual(len(logs.output), 1)
+        self.assertNotIn('-9', logs.output[0])
+
     def test_usage_invalid_cost_and_tokens_fallback_to_estimate_and_save_body(self):
         bad_costs = (
             None, '', 'N/A', '0.005', True, False, -0.5,
@@ -736,6 +778,67 @@ class AiNotesTests(unittest.TestCase):
                 conn2.rollback()
                 conn2.close()
                 conn1.close()
+
+    def test_attempt_table_rebuild_rolls_back_if_copy_fails(self):
+        self.db.execute('DROP TABLE ai_note_attempts')
+        self.db.execute('''CREATE TABLE ai_note_attempts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, attempted_at TEXT NOT NULL,
+            cost_estimate REAL NOT NULL DEFAULT 0, UNIQUE(job_id,attempted_at))''')
+        self.db.execute("INSERT INTO ai_note_attempts(job_id,attempted_at,cost_estimate) VALUES('j1','old',0.2)")
+        self.db.commit()
+        self.db.set_authorizer(lambda action, arg1, arg2, dbname, source:
+                               sqlite3.SQLITE_DENY if action == sqlite3.SQLITE_INSERT and arg1 == 'ai_note_attempts'
+                               else sqlite3.SQLITE_OK)
+        with self.assertRaises(sqlite3.DatabaseError):
+            ai_notes.ensure_schema(self.db)
+        self.db.set_authorizer(None)
+        self.assertEqual(tuple(self.db.execute('SELECT job_id,attempted_at,cost_estimate FROM ai_note_attempts').fetchone()),
+                         ('j1', 'old', 0.2))
+        self.assertFalse(self.db.execute("SELECT 1 FROM sqlite_master WHERE name='ai_note_attempts_legacy'").fetchone())
+        self.assertFalse(self.db.in_transaction)
+
+    def test_concurrent_ensure_schema_rebuild_is_serialized(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / 'concurrent.sqlite3'
+            setup = sqlite3.connect(path)
+            setup.execute('CREATE TABLE jobs(id TEXT PRIMARY KEY)')
+            setup.execute('''CREATE TABLE ai_notes (
+                job_id TEXT PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
+                sources TEXT NOT NULL DEFAULT '[]', model TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending',
+                error TEXT NOT NULL DEFAULT '', cost_estimate REAL NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL, prompt_tokens INTEGER NOT NULL DEFAULT 0,
+                completion_tokens INTEGER NOT NULL DEFAULT 0, usage TEXT NOT NULL DEFAULT '{}',
+                attempts INTEGER NOT NULL DEFAULT 0, sources_dead TEXT NOT NULL DEFAULT '[]',
+                last_attempt_at TEXT NOT NULL DEFAULT '')''')
+            setup.execute('''CREATE TABLE ai_note_attempts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, attempted_at TEXT NOT NULL,
+                cost_estimate REAL NOT NULL DEFAULT 0, UNIQUE(job_id,attempted_at))''')
+            setup.execute("INSERT INTO ai_note_attempts(job_id,attempted_at,cost_estimate) VALUES('j','x',0.1)")
+            setup.commit()
+            setup.close()
+            barrier = threading.Barrier(2)
+            errors = []
+
+            def migrate():
+                conn = sqlite3.connect(path, timeout=5)
+                try:
+                    barrier.wait()
+                    ai_notes.ensure_schema(conn)
+                except Exception as exc:
+                    errors.append(exc)
+                finally:
+                    conn.close()
+
+            threads = [threading.Thread(target=migrate) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=10)
+            self.assertFalse(any(thread.is_alive() for thread in threads))
+            self.assertEqual(errors, [])
+            check = sqlite3.connect(path)
+            self.assertEqual(check.execute('SELECT COUNT(*) FROM ai_note_attempts').fetchone()[0], 1)
+            check.close()
 
     def test_concurrent_generate_at_19_calls_and_0295_usd_allows_only_one(self):
         with tempfile.TemporaryDirectory() as td:

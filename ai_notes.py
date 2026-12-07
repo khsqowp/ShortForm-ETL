@@ -2,9 +2,11 @@
 import html
 import ipaddress
 import json
+import logging
 import math
 import os
 import re
+import sqlite3
 import socket
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
@@ -238,87 +240,105 @@ def _has_legacy_attempt_unique(db):
 
 
 def ensure_schema(db):
-    tables = {
-        row[0] for row in db.execute(
+    def inspect():
+        tables = {row[0] for row in db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('ai_notes','ai_note_attempts')"
-        ).fetchall()
-    }
-    need_notes_table = 'ai_notes' not in tables
-    need_attempts_table = 'ai_note_attempts' not in tables
-    existing_cols = set() if need_notes_table else {row[1] for row in db.execute('PRAGMA table_info(ai_notes)').fetchall()}
-    missing_cols = [item for item in _AI_NOTES_EXTRA_COLUMNS if item[0] not in existing_cols]
-    has_legacy_unique = False if need_attempts_table else _has_legacy_attempt_unique(db)
-    existing_indexes = {
-        row[0] for row in db.execute(
-            "SELECT name FROM sqlite_master WHERE type='index' "
-            "AND name IN ('idx_ai_note_attempts_attempted_at','idx_ai_note_attempts_job_id')"
-        ).fetchall()
-    }
-    need_indexes = (
-        need_attempts_table
-        or has_legacy_unique
-        or 'idx_ai_note_attempts_attempted_at' not in existing_indexes
-        or 'idx_ai_note_attempts_job_id' not in existing_indexes
-    )
-    need_migration = False
-    if not need_notes_table:
-        if need_attempts_table:
-            need_migration = db.execute('SELECT 1 FROM ai_notes LIMIT 1').fetchone() is not None
-        elif 'last_attempt_at' in existing_cols:
-            need_migration = db.execute(
-                "SELECT 1 FROM ai_notes n "
-                "WHERE COALESCE(NULLIF(TRIM(n.last_attempt_at),''), NULLIF(TRIM(n.updated_at),''), NULLIF(TRIM(n.created_at),'')) IS NOT NULL "
-                "AND NOT EXISTS (SELECT 1 FROM ai_note_attempts a WHERE a.job_id=n.job_id) LIMIT 1"
-            ).fetchone() is not None
-        else:
-            need_migration = db.execute(
-                "SELECT 1 FROM ai_notes n "
-                "WHERE COALESCE(NULLIF(TRIM(n.updated_at),''), NULLIF(TRIM(n.created_at),'')) IS NOT NULL "
-                "AND NOT EXISTS (SELECT 1 FROM ai_note_attempts a WHERE a.job_id=n.job_id) LIMIT 1"
-            ).fetchone() is not None
-    if not (need_notes_table or missing_cols or need_attempts_table or has_legacy_unique or need_indexes or need_migration):
+        ).fetchall()}
+        need_notes = 'ai_notes' not in tables
+        need_attempts = 'ai_note_attempts' not in tables
+        cols = set() if need_notes else {row[1] for row in db.execute('PRAGMA table_info(ai_notes)').fetchall()}
+        missing = [item for item in _AI_NOTES_EXTRA_COLUMNS if item[0] not in cols]
+        legacy_unique = False if need_attempts else _has_legacy_attempt_unique(db)
+        indexes = {row[0] for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='index' AND name IN "
+            "('idx_ai_note_attempts_attempted_at','idx_ai_note_attempts_job_id')"
+        ).fetchall()}
+        need_indexes = need_attempts or legacy_unique or not {
+            'idx_ai_note_attempts_attempted_at', 'idx_ai_note_attempts_job_id'
+        }.issubset(indexes)
+        migration = False
+        if not need_notes:
+            if need_attempts:
+                migration = db.execute('SELECT 1 FROM ai_notes LIMIT 1').fetchone() is not None
+            else:
+                at = 'n.last_attempt_at' if 'last_attempt_at' in cols else "''"
+                migration = db.execute(
+                    "SELECT 1 FROM ai_notes n WHERE COALESCE(NULLIF(TRIM({}),''), "
+                    "NULLIF(TRIM(n.updated_at),''),NULLIF(TRIM(n.created_at),'')) IS NOT NULL "
+                    "AND NOT EXISTS (SELECT 1 FROM ai_note_attempts a WHERE a.job_id=n.job_id) LIMIT 1".format(at)
+                ).fetchone() is not None
+        return need_notes, missing, need_attempts, legacy_unique, need_indexes, migration
+
+    state = inspect()
+    if not any((state[0], state[1], state[2], state[3], state[4], state[5])):
         return
-    was_in_tx = bool(getattr(db, 'in_transaction', False))
-    if need_notes_table:
-        db.execute("""CREATE TABLE IF NOT EXISTS ai_notes (
-            job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
-            kind TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', sources TEXT NOT NULL DEFAULT '[]',
-            model TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending'
-                CHECK(status IN ('pending','done','failed')),
-            error TEXT NOT NULL DEFAULT '', cost_estimate REAL NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-            prompt_tokens INTEGER NOT NULL DEFAULT 0, completion_tokens INTEGER NOT NULL DEFAULT 0,
-            usage TEXT NOT NULL DEFAULT '{}', attempts INTEGER NOT NULL DEFAULT 0,
-            sources_dead TEXT NOT NULL DEFAULT '[]', last_attempt_at TEXT NOT NULL DEFAULT '')""")
-    elif missing_cols:
-        for name, definition in missing_cols:
-            db.execute('ALTER TABLE ai_notes ADD COLUMN {} {}'.format(name, definition))
-    if need_attempts_table:
-        db.execute('''CREATE TABLE IF NOT EXISTS ai_note_attempts (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, attempted_at TEXT NOT NULL,
-            cost_estimate REAL NOT NULL DEFAULT 0)''')
-    elif has_legacy_unique:
-        db.execute('ALTER TABLE ai_note_attempts RENAME TO ai_note_attempts_legacy')
-        db.execute('''CREATE TABLE ai_note_attempts (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, attempted_at TEXT NOT NULL,
-            cost_estimate REAL NOT NULL DEFAULT 0)''')
-        db.execute('''INSERT INTO ai_note_attempts(id,job_id,attempted_at,cost_estimate)
-            SELECT id,job_id,attempted_at,cost_estimate FROM ai_note_attempts_legacy''')
-        db.execute('DROP TABLE ai_note_attempts_legacy')
-    if need_indexes:
-        db.execute('CREATE INDEX IF NOT EXISTS idx_ai_note_attempts_attempted_at ON ai_note_attempts(attempted_at)')
-        db.execute('CREATE INDEX IF NOT EXISTS idx_ai_note_attempts_job_id ON ai_note_attempts(job_id)')
-    if need_migration:
-        db.execute("""INSERT INTO ai_note_attempts(job_id,attempted_at,cost_estimate)
-            SELECT n.job_id,
-                   COALESCE(NULLIF(TRIM(n.last_attempt_at),''), NULLIF(TRIM(n.updated_at),''), NULLIF(TRIM(n.created_at),'')),
-                   CASE WHEN typeof(n.cost_estimate) IN ('integer','real') AND n.cost_estimate >= 0 AND n.cost_estimate < 1e308
-                        THEN n.cost_estimate ELSE 0 END
-            FROM ai_notes n
-            WHERE COALESCE(NULLIF(TRIM(n.last_attempt_at),''), NULLIF(TRIM(n.updated_at),''), NULLIF(TRIM(n.created_at),'')) IS NOT NULL
-              AND NOT EXISTS (SELECT 1 FROM ai_note_attempts a WHERE a.job_id=n.job_id)""")
-    if not was_in_tx:
-        _end_tx(db, commit=True)
+    caller_tx = bool(getattr(db, 'in_transaction', False))
+    savepoint = 'ai_notes_schema'
+    db.execute('SAVEPOINT ' + savepoint if caller_tx else 'BEGIN IMMEDIATE')
+    try:
+        # Recheck after obtaining the write lock so concurrent initializers see the winner's schema.
+        state = inspect()
+        if not any((state[0], state[1], state[2], state[3], state[4], state[5])):
+            if caller_tx:
+                db.execute('RELEASE SAVEPOINT ' + savepoint)
+            else:
+                db.rollback()
+            return
+        need_notes, missing, need_attempts, legacy_unique, need_indexes, migration = state
+        if need_notes:
+            db.execute("""CREATE TABLE IF NOT EXISTS ai_notes (
+                job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+                kind TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', sources TEXT NOT NULL DEFAULT '[]',
+                model TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK(status IN ('pending','done','failed')),
+                error TEXT NOT NULL DEFAULT '', cost_estimate REAL NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                prompt_tokens INTEGER NOT NULL DEFAULT 0, completion_tokens INTEGER NOT NULL DEFAULT 0,
+                usage TEXT NOT NULL DEFAULT '{}', attempts INTEGER NOT NULL DEFAULT 0,
+                sources_dead TEXT NOT NULL DEFAULT '[]', last_attempt_at TEXT NOT NULL DEFAULT '')""")
+        else:
+            for name, definition in missing:
+                db.execute('ALTER TABLE ai_notes ADD COLUMN {} {}'.format(name, definition))
+        if need_attempts:
+            db.execute('''CREATE TABLE IF NOT EXISTS ai_note_attempts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, attempted_at TEXT NOT NULL,
+                cost_estimate REAL NOT NULL DEFAULT 0)''')
+        elif legacy_unique:
+            db.execute('ALTER TABLE ai_note_attempts RENAME TO ai_note_attempts_legacy')
+            db.execute('''CREATE TABLE ai_note_attempts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, attempted_at TEXT NOT NULL,
+                cost_estimate REAL NOT NULL DEFAULT 0)''')
+            db.execute('''INSERT INTO ai_note_attempts(id,job_id,attempted_at,cost_estimate)
+                SELECT id,job_id,attempted_at,cost_estimate FROM ai_note_attempts_legacy''')
+            db.execute('DROP TABLE ai_note_attempts_legacy')
+        if need_indexes:
+            db.execute('CREATE INDEX IF NOT EXISTS idx_ai_note_attempts_attempted_at ON ai_note_attempts(attempted_at)')
+            db.execute('CREATE INDEX IF NOT EXISTS idx_ai_note_attempts_job_id ON ai_note_attempts(job_id)')
+        if migration:
+            at = 'n.last_attempt_at' if 'last_attempt_at' in {r[1] for r in db.execute('PRAGMA table_info(ai_notes)')} else "''"
+            db.execute("""INSERT INTO ai_note_attempts(job_id,attempted_at,cost_estimate)
+                SELECT n.job_id, COALESCE(NULLIF(TRIM({}),''),NULLIF(TRIM(n.updated_at),''),NULLIF(TRIM(n.created_at),'')),
+                       CASE WHEN typeof(n.cost_estimate) IN ('integer','real') AND n.cost_estimate>=0 AND n.cost_estimate<1e308
+                            THEN n.cost_estimate ELSE 0 END
+                FROM ai_notes n
+                WHERE COALESCE(NULLIF(TRIM({}),''),NULLIF(TRIM(n.updated_at),''),NULLIF(TRIM(n.created_at),'')) IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM ai_note_attempts a WHERE a.job_id=n.job_id)""".format(at, at))
+        if caller_tx:
+            db.execute('RELEASE SAVEPOINT ' + savepoint)
+        else:
+            db.commit()
+    except Exception as exc:
+        if caller_tx:
+            db.execute('ROLLBACK TO SAVEPOINT ' + savepoint)
+            db.execute('RELEASE SAVEPOINT ' + savepoint)
+        elif db.in_transaction:
+            db.rollback()
+        if isinstance(exc, sqlite3.OperationalError) and (
+                'duplicate column name' in str(exc).lower() or 'no such table' in str(exc).lower()):
+            checked = inspect()
+            if not any((checked[0], checked[1], checked[2], checked[3], checked[4], checked[5])):
+                return
+        raise
 
 
 def daily_usage(db):
@@ -344,9 +364,14 @@ def _parse_limit_int(value, default):
     if value is None or isinstance(value, bool):
         return default
     if isinstance(value, int):
+        if value < 0:
+            logging.warning('Invalid LINKCOLLECT_AI_NOTES_DAILY_MAX; using default')
         return value if value >= 0 else default
     if isinstance(value, float):
-        return int(value) if math.isfinite(value) and value >= 0 and value.is_integer() else default
+        valid = math.isfinite(value) and value >= 0 and value.is_integer()
+        if not valid:
+            logging.warning('Invalid LINKCOLLECT_AI_NOTES_DAILY_MAX; using default')
+        return int(value) if valid else default
     if isinstance(value, str):
         text = value.strip()
         if not text:
@@ -354,8 +379,12 @@ def _parse_limit_int(value, default):
         try:
             parsed = int(text)
         except ValueError:
+            logging.warning('Invalid LINKCOLLECT_AI_NOTES_DAILY_MAX; using default')
             return default
+        if parsed < 0:
+            logging.warning('Invalid LINKCOLLECT_AI_NOTES_DAILY_MAX; using default')
         return parsed if parsed >= 0 else default
+    logging.warning('Invalid LINKCOLLECT_AI_NOTES_DAILY_MAX; using default')
     return default
 
 
@@ -599,9 +628,9 @@ def _safe_nonneg_int(value):
     if value is None or isinstance(value, bool):
         return 0
     if isinstance(value, int):
-        return value if value >= 0 else 0
+        return value if 0 <= value <= 2 ** 62 else 0
     if isinstance(value, float):
-        return int(value) if math.isfinite(value) and value >= 0 else 0
+        return int(value) if math.isfinite(value) and 0 <= value <= 2 ** 62 else 0
     if isinstance(value, str):
         text = value.strip()
         if not text:
@@ -610,15 +639,18 @@ def _safe_nonneg_int(value):
             parsed = int(text)
         except ValueError:
             return 0
-        return parsed if parsed >= 0 else 0
+        return parsed if 0 <= parsed <= 2 ** 62 else 0
     return 0
 
 
 def _valid_cost_number(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    parsed = float(value)
-    if not math.isfinite(parsed) or parsed < 0:
+    try:
+        parsed = float(value)
+    except OverflowError:
+        return None
+    if not math.isfinite(parsed) or parsed <= 0 or parsed > 1.0:
         return None
     return parsed
 
@@ -643,7 +675,7 @@ def _parse_usage_cost(value):
             if parsed is None:
                 return None
             total += parsed
-        if not math.isfinite(total) or total < 0:
+        if not math.isfinite(total) or total <= 0 or total > 1.0:
             return None
         return float(total)
     return None
@@ -718,6 +750,7 @@ def run_note(config, job, api_json_fn):
 
 
 def generate_detail(db, job, api_json, config, force=False, max_attempts=MAX_ATTEMPTS):
+    """Generate a note; an already-open caller transaction remains caller-owned."""
     ensure_schema(db)
     kind = note_kind(job.get('category'), job.get('category_group'), job.get('structure_type'))
     content = source_content(job)
@@ -780,7 +813,8 @@ def generate_detail(db, job, api_json, config, force=False, max_attempts=MAX_ATT
             'INSERT INTO ai_note_attempts(job_id,attempted_at,cost_estimate) VALUES(?,?,?)',
             (job['id'], now, RESERVED_COST_ESTIMATE),
         ).lastrowid
-        _end_tx(db, commit=True)
+        if started_tx:
+            _end_tx(db, commit=True)
     except Exception:
         if started_tx:
             _end_tx(db, commit=False)
@@ -791,15 +825,21 @@ def generate_detail(db, job, api_json, config, force=False, max_attempts=MAX_ATT
         final_cost = RESERVED_COST_ESTIMATE
     status = result['status'] if result['status'] != 'skipped' else 'failed'
     error = result['error'] or ('skipped' if result['status'] == 'skipped' else '')
-    db.execute("""UPDATE ai_notes SET body=?,sources=?,sources_dead=?,model=?,status=?,error=?,usage=?,prompt_tokens=?,
-        completion_tokens=?,cost_estimate=?,updated_at=? WHERE job_id=?""",
-        (result['body'], json.dumps(result['sources'], ensure_ascii=False),
-         json.dumps(result.get('sources_dead', [])), NOTE_MODEL if result['usage'] else '',
-         status, error, json.dumps(result['usage'], ensure_ascii=False, default=str),
-         _safe_nonneg_int(result.get('prompt_tokens')), _safe_nonneg_int(result.get('completion_tokens')),
-         final_cost, utc_now(), job['id']))
-    db.execute('UPDATE ai_note_attempts SET cost_estimate=? WHERE id=?', (final_cost, attempt_id))
-    _end_tx(db, commit=True)
+    try:
+        db.execute("""UPDATE ai_notes SET body=?,sources=?,sources_dead=?,model=?,status=?,error=?,usage=?,prompt_tokens=?,
+            completion_tokens=?,cost_estimate=?,updated_at=? WHERE job_id=?""",
+            (result['body'], json.dumps(result['sources'], ensure_ascii=False),
+             json.dumps(result.get('sources_dead', [])), NOTE_MODEL if result['usage'] else '',
+             status, error, json.dumps(result['usage'], ensure_ascii=False, default=str),
+             _safe_nonneg_int(result.get('prompt_tokens')), _safe_nonneg_int(result.get('completion_tokens')),
+             final_cost, utc_now(), job['id']))
+        db.execute('UPDATE ai_note_attempts SET cost_estimate=? WHERE id=?', (final_cost, attempt_id))
+        if started_tx:
+            _end_tx(db, commit=True)
+    except Exception:
+        if started_tx and getattr(db, 'in_transaction', False):
+            _end_tx(db, commit=False)
+        raise
     return {'ok': status == 'done', 'attempted': True, 'status': status, 'cost_estimate': final_cost, 'cap_reached': False}
 
 
