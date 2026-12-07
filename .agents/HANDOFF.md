@@ -48,6 +48,12 @@
 
 ## 세션 기록 (최신이 위)
 
+### 2026-12-07 — Codex: AI 노트 호출 예산·재시도 결함 수정
+- 범위: `ai_notes.py`, `linkcollect_pipeline.py`의 `run_ai_note`, `scripts/backfill_ai_notes.py`, `tests/test_ai_notes.py`, 이 기록. `scripts/ai_notes_pilot.py`는 참조만 확인했으며 변경하지 않았다.
+- 변경: UTC `last_attempt_at` 및 호출별 `ai_note_attempts` 기록으로 실호출 건수·당일 비용을 추적하고, 기존 노트 행의 최근 시도 기록은 멱등 마이그레이션으로 이관한다. 공통 실패 시도 상한은 2회이며 백필 `--max-attempts`도 같은 상수를 기본값으로 사용한다. backfill에 `--daily-max`와 당일 건수/USD 상한을 적용하고 오래된 pending(900초 초과)을 재대상화했다. 응답 `usage.cost` 우선 저장, 미지원 provider/model은 warning 처리한다.
+- 검증: `python3 -m unittest discover -s tests` — 90개 통과. 변경 Python 5개 `ast.parse(feature_version=(3, 9))`, `git diff --check` 통과. 실 외부 API·SSH·서버 배포·push는 실행하지 않았다.
+- 위험: API 호출 성공 후 비용 응답을 DB에 저장하기 전에 프로세스가 종료되면 호출 건수는 반영되지만 해당 호출 비용은 0으로 남는다. 비용 이력은 응답이 반환되어 저장된 경우 정확하다.
+
 ### 2026-12-07 — Codex: AI 노트 출처 상태와 프롬프트 보정
 - 변경: `ai_notes.py`에 SSRF 방어 HTTPS 출처 확인(4개 병렬, 전체 20초, 개별 15초, 본문 200KB)을 공용 노트 경로에 추가하고 `sources_dead` JSON 정수 배열을 idempotent 스키마 변경으로 저장했다. 출처 배열은 유지한다. `linkcollect_app.py`는 오래된 DB 스키마도 읽고 죽은 출처 번호를 `[n] (접속 불가)`로 표시한다. 파일럿 JSON/MD에도 `sources_dead`를 기록한다. 다섯 템플릿의 미확인 표기·불완전성 메모 규칙을 구체화했다.
 - 검증: `python3 -m unittest discover -s tests` — 82개 통과. 네트워크 검사는 전부 mock. 변경 Python 4개 `ast.parse(feature_version=(3, 9))`, `git diff --check` 통과.
