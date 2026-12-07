@@ -791,7 +791,7 @@ class AiNotesTests(unittest.TestCase):
                                else sqlite3.SQLITE_OK)
         with self.assertRaises(sqlite3.DatabaseError):
             ai_notes.ensure_schema(self.db)
-        self.db.set_authorizer(None)
+        self.db.set_authorizer(lambda *_: sqlite3.SQLITE_OK)  # None does not clear it on Python 3.9/3.10
         self.assertEqual(tuple(self.db.execute('SELECT job_id,attempted_at,cost_estimate FROM ai_note_attempts').fetchone()),
                          ('j1', 'old', 0.2))
         self.assertFalse(self.db.execute("SELECT 1 FROM sqlite_master WHERE name='ai_note_attempts_legacy'").fetchone())
@@ -1077,6 +1077,12 @@ class AiNotesTests(unittest.TestCase):
             self.assertIn('a cost_total=0.000000', output.getvalue())
             self.assertIn('b cost_total=0.010000', output.getvalue())
             self.assertNotIn('c cost_total=', output.getvalue())
+
+
+class ZeroComponentCostTest(unittest.TestCase):
+    def test_zero_component_does_not_force_estimate(self):
+        cost = {'total_cost': None, 'input_tokens_cost': 0.001, 'output_tokens_cost': 0.002, 'reasoning_tokens_cost': 0.0}
+        self.assertAlmostEqual(ai_notes._usage({'usage': {'prompt_tokens': 10, 'cost': cost}})[3], 0.003)
 
 
 if __name__ == '__main__':
