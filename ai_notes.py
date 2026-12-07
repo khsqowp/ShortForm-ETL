@@ -671,7 +671,7 @@ def _parse_usage_cost(value):
             return None
         total = 0.0
         for item in components:
-            parsed = _valid_cost_number(item)
+            parsed = 0.0 if (isinstance(item, (int, float)) and not isinstance(item, bool) and item == 0) else _valid_cost_number(item)
             if parsed is None:
                 return None
             total += parsed
