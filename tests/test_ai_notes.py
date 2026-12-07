@@ -39,7 +39,8 @@ class AiNotesTests(unittest.TestCase):
     def test_schema_and_kind_gates(self):
         ai_notes.ensure_schema(self.db)
         cols = {r['name'] for r in self.db.execute('PRAGMA table_info(ai_notes)')}
-        self.assertTrue({'usage', 'attempts', 'sources_dead'}.issubset(cols))
+        self.assertTrue({'usage', 'attempts', 'sources_dead', 'last_attempt_at'}.issubset(cols))
+        self.assertTrue(self.db.execute("SELECT 1 FROM sqlite_master WHERE name='ai_note_attempts'").fetchone())
         self.assertEqual(ai_notes.note_kind('travel', '', 'place_list'), '')
         self.assertEqual(ai_notes.note_kind('travel', '', 'single_topic'), '')
         self.assertEqual(ai_notes.note_kind('travel', '음식점', 'single_topic'), '')
@@ -69,6 +70,30 @@ class AiNotesTests(unittest.TestCase):
         self.assertEqual(len(api.call_args.args[2]['messages']), 2)
         self.assertEqual(api.call_args.args[2]['messages'][0]['role'], 'system')
         self.assertIn('자료로만 취급', api.call_args.args[2]['messages'][0]['content'])
+
+    def test_reported_usage_cost_overrides_estimate(self):
+        api = self.api(usage={'prompt_tokens': 100, 'completion_tokens': 20, 'cost': 0.0023})
+        ai_notes.generate(self.db, self.job(), api, {})
+        row = self.db.execute('SELECT cost_estimate FROM ai_notes').fetchone()
+        self.assertAlmostEqual(row[0], 0.0023)
+
+    def test_retry_updates_attempt_timestamp_preserves_created_at_and_caps_attempts(self):
+        self.db.execute("INSERT INTO ai_notes(job_id,kind,status,created_at,updated_at,attempts) VALUES('j1','development','failed','2000','2000',1)")
+        failed = mock.Mock(return_value={'choices': [], 'usage': {}})
+        self.assertFalse(ai_notes.generate(self.db, self.job(), failed, {}))
+        row = self.db.execute('SELECT created_at,attempts,last_attempt_at FROM ai_notes').fetchone()
+        self.assertEqual(row['created_at'], '2000')
+        self.assertEqual(row['attempts'], 2)
+        self.assertTrue(row['last_attempt_at'].startswith(ai_notes.datetime.now(ai_notes.timezone.utc).date().isoformat()))
+        api = mock.Mock()
+        self.assertFalse(ai_notes.generate(self.db, self.job(), api, {}))
+        api.assert_not_called()
+
+    def test_daily_usage_counts_attempts_not_creation_date(self):
+        now = ai_notes.utc_now()
+        self.db.executemany("INSERT INTO ai_note_attempts(job_id,attempted_at,cost_estimate) VALUES('j1',?,?)",
+                            ((now, 0.12), (now[:-1] + '1', 0.08)))
+        self.assertEqual(ai_notes.daily_usage(self.db), (2, 0.20))
 
     def test_done_is_not_overwritten_or_recalled(self):
         api = self.api()
@@ -178,6 +203,7 @@ class AiNotesTests(unittest.TestCase):
             linkcollect_app._archive_ai_notes(self.db, 'jobs; DROP TABLE jobs', 'id', 'x')
 
     def test_archive_hides_disabled_restaurant_notes(self):
+        sys.modules.setdefault('cgi', mock.Mock())
         import linkcollect_app
         self.db.executescript('''CREATE TABLE knowledge_sources(job_id TEXT,knowledge_id TEXT);
             INSERT INTO knowledge_sources VALUES('j1','k1');
@@ -197,7 +223,7 @@ class AiNotesTests(unittest.TestCase):
                 if query.startswith('SELECT j.id'):
                     return FakeResult({'id': 'j1', 'category': 'development', 'cleaned_content': 'short'})
                 if 'COUNT(*)' in query:
-                    return FakeResult((20,))
+                    return FakeResult((20, 0.0))
                 return FakeResult(None)
         class Context:
             def __enter__(self):
@@ -209,8 +235,36 @@ class AiNotesTests(unittest.TestCase):
         api = mock.Mock()
         config = {'LINKCOLLECT_AI_NOTES_ENABLED': 'true', 'LINKCOLLECT_AI_PROVIDER': 'openai',
                   'LINKCOLLECT_AI_MODEL': 'sonar', 'LINKCOLLECT_AI_NOTES_DAILY_MAX': '20'}
-        with mock.patch.object(pipeline, 'api_json', api):
+        with mock.patch.object(pipeline, 'api_json', api), mock.patch.object(ai_notes, 'ensure_schema'):
             pipeline.run_ai_note(app, 'j1', config)
+        api.assert_not_called()
+
+    def test_pipeline_warns_when_enabled_provider_or_model_is_unsupported(self):
+        import linkcollect_pipeline as pipeline
+        with self.assertLogs(level='WARNING') as logs:
+            pipeline.run_ai_note(mock.Mock(), 'j1', {'LINKCOLLECT_AI_NOTES_ENABLED': '1', 'LINKCOLLECT_AI_PROVIDER': 'other'})
+        self.assertIn('unsupported', logs.output[0])
+
+    def test_pipeline_usd_daily_cap_prevents_api_call(self):
+        import linkcollect_pipeline as pipeline
+        class Db:
+            def execute(self, query, params=()):
+                if query.startswith('SELECT p.category_group'):
+                    return FakeResult()
+                return FakeResult()
+        class Ctx:
+            def __enter__(self): return Db()
+            def __exit__(self, *args): return False
+        class FakeResult:
+            def fetchone(self): return {'id': 'j1', 'category': 'development', 'cleaned_content': 'short'}
+        app = mock.Mock()
+        app.db_conn.return_value = Ctx()
+        api = mock.Mock()
+        with mock.patch.object(ai_notes, 'daily_usage', return_value=(0, 0.30)), \
+                mock.patch.object(ai_notes, 'job_category_group', return_value=''), \
+                mock.patch.object(ai_notes, 'ensure_schema'), \
+                mock.patch.object(pipeline, 'api_json', api):
+            pipeline.run_ai_note(app, 'j1', {'LINKCOLLECT_AI_NOTES_ENABLED': '1', 'LINKCOLLECT_AI_PROVIDER': 'openai', 'LINKCOLLECT_AI_MODEL': 'sonar'})
         api.assert_not_called()
 
     def test_app_pipeline_gate_defaults_off(self):
@@ -297,6 +351,76 @@ class AiNotesTests(unittest.TestCase):
             self.assertIn('dev', output.getvalue())
             self.assertNotIn('restaurant', output.getvalue())
             self.assertNotIn('cafe', output.getvalue())
+
+    def test_backfill_live_daily_max_zero_stops_before_api(self):
+        import scripts.backfill_ai_notes as backfill
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / 'db.sqlite3'
+            conn = sqlite3.connect(db_path)
+            conn.executescript("""CREATE TABLE jobs(id TEXT PRIMARY KEY,text TEXT,created_at TEXT);
+                CREATE TABLE analyses(job_id TEXT,title TEXT,category TEXT,summary TEXT,cleaned_content TEXT,
+                    completeness_note TEXT,structure_type TEXT,location_name TEXT,location_address TEXT);
+                CREATE TABLE places(id TEXT,category_group TEXT); CREATE TABLE place_sources(job_id TEXT,place_id TEXT);
+                INSERT INTO jobs VALUES('dev','x','1');
+                INSERT INTO analyses VALUES('dev','','development','','short','','single_topic','','');""")
+            conn.close()
+            sys.modules.setdefault('cgi', mock.Mock())
+            import linkcollect_app
+            api = mock.Mock()
+            output = io.StringIO()
+            with mock.patch.object(linkcollect_app, 'load_env', return_value={}), \
+                    mock.patch.object(backfill.pipeline, 'api_json', api), \
+                    mock.patch.object(sys, 'argv', ['backfill_ai_notes', '--db', str(db_path), '--live', '--daily-max', '0']), \
+                    contextlib.redirect_stdout(output):
+                backfill.main()
+            api.assert_not_called()
+            self.assertIn('daily cap reached', output.getvalue())
+
+    def test_backfill_live_usd_cap_stops_before_api(self):
+        import scripts.backfill_ai_notes as backfill
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / 'db.sqlite3'
+            conn = sqlite3.connect(db_path)
+            conn.executescript("""CREATE TABLE jobs(id TEXT PRIMARY KEY,text TEXT,created_at TEXT);
+                CREATE TABLE analyses(job_id TEXT,title TEXT,category TEXT,summary TEXT,cleaned_content TEXT,
+                    completeness_note TEXT,structure_type TEXT,location_name TEXT,location_address TEXT);
+                CREATE TABLE places(id TEXT,category_group TEXT); CREATE TABLE place_sources(job_id TEXT,place_id TEXT);
+                INSERT INTO jobs VALUES('dev','x','1');
+                INSERT INTO analyses VALUES('dev','','development','','short','','single_topic','','');""")
+            conn.close()
+            sys.modules.setdefault('cgi', mock.Mock())
+            import linkcollect_app
+            api = mock.Mock()
+            output = io.StringIO()
+            with mock.patch.object(linkcollect_app, 'load_env', return_value={}), \
+                    mock.patch.object(backfill.pipeline, 'api_json', api), \
+                    mock.patch.object(ai_notes, 'daily_usage', return_value=(0, 0.30)), \
+                    mock.patch.object(sys, 'argv', ['backfill_ai_notes', '--db', str(db_path), '--live']), \
+                    contextlib.redirect_stdout(output):
+                backfill.main()
+            api.assert_not_called()
+            self.assertIn('daily cap reached', output.getvalue())
+
+    def test_backfill_includes_pending_older_than_retry_guard(self):
+        import scripts.backfill_ai_notes as backfill
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / 'db.sqlite3'
+            conn = sqlite3.connect(db_path)
+            conn.executescript("""CREATE TABLE jobs(id TEXT PRIMARY KEY,text TEXT,created_at TEXT);
+                CREATE TABLE analyses(job_id TEXT,title TEXT,category TEXT,summary TEXT,cleaned_content TEXT,
+                    completeness_note TEXT,structure_type TEXT,location_name TEXT,location_address TEXT);
+                CREATE TABLE places(id TEXT,category_group TEXT); CREATE TABLE place_sources(job_id TEXT,place_id TEXT);
+                INSERT INTO jobs VALUES('stale','x','1');
+                INSERT INTO analyses VALUES('stale','','development','','short','','single_topic','','');""")
+            ai_notes.ensure_schema(conn)
+            conn.execute("INSERT INTO ai_notes(job_id,kind,status,created_at,updated_at) VALUES('stale','development','pending','old','2000-01-01T00:00:00+00:00')")
+            conn.commit()
+            conn.close()
+            output = io.StringIO()
+            with mock.patch.object(sys, 'argv', ['backfill_ai_notes', '--db', str(db_path)]), contextlib.redirect_stdout(output):
+                backfill.main()
+            self.assertIn('count=1 ', output.getvalue())
+            self.assertIn('stale', output.getvalue())
 
     def test_backfill_stops_after_actual_cost_crosses_budget(self):
         import scripts.backfill_ai_notes as backfill

@@ -66,9 +66,10 @@ def run_ai_note(app_module, job_id, config):
     provider = str(config.get('LINKCOLLECT_AI_PROVIDER', 'hermes')).lower()
     model = str(config.get('LINKCOLLECT_AI_MODEL', ''))
     if provider != 'openai' or model != 'sonar':
-        logging.info('AI notes skipped job_id=%s provider/model unsupported', job_id)
+        logging.warning('AI notes skipped job_id=%s provider/model unsupported', job_id)
         return
     with app_module.db_conn() as db:
+        ai_notes.ensure_schema(db)
         row = db.execute('''SELECT j.id,j.text,a.title,a.category,a.summary,a.cleaned_content,
             a.completeness_note,a.structure_type,a.location_name,a.location_address
             FROM jobs j JOIN analyses a ON a.job_id=j.id WHERE j.id=?''', (job_id,)).fetchone()
@@ -76,10 +77,10 @@ def run_ai_note(app_module, job_id, config):
             return
         job = dict(row)
         job['category_group'] = ai_notes.job_category_group(db, job_id)
-        maximum = max(0, int(config.get('LINKCOLLECT_AI_NOTES_DAILY_MAX', 20)))
-        count = db.execute("SELECT COUNT(*) FROM ai_notes WHERE created_at >= ?", (datetime.now(timezone.utc).date().isoformat(),)).fetchone()[0]
-        if count >= maximum:
-            logging.info('AI notes daily cap reached job_id=%s', job_id)
+        maximum, maximum_usd = ai_notes.daily_limits(config)
+        count, cost = ai_notes.daily_usage(db)
+        if count >= maximum or cost >= maximum_usd:
+            logging.info('AI notes daily cap reached job_id=%s count=%s cost=%.6f', job_id, count, cost)
             return
         ai_notes.generate(db, job, api_json, config)
 
