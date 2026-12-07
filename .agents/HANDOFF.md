@@ -48,6 +48,14 @@
 
 ## 세션 기록 (최신이 위)
 
+### 2026-12-08 — Codex: `5b0dfa7` AI 노트 잔여 결함 수정
+- 범위: `ai_notes.py`, `tests/test_ai_notes.py`, 이 기록만 변경. `linkcollect_pipeline.py`와 `scripts/backfill_ai_notes.py` 호출 계약은 기존 경로 그대로 유지.
+- 변경: AI 노트 이관은 읽기 전용 선검사 후 `BEGIN IMMEDIATE` 안에서 상태를 재검사하고, caller transaction이면 SAVEPOINT로 보호한다. 이관 실패는 전체 롤백한다. 토큰 상한, 비용 응답 상한/폴백, 업데이트 예외 시 자체 트랜잭션 정리, 잘못된 daily max 경고, caller transaction 보존 테스트를 추가했다.
+- 검증: `python3 -m unittest discover -s tests` — 109개 통과. 변경 Python 4개 `ast.parse(feature_version=(3, 9))` 및 `git diff --check` 통과.
+- 운영 메모: 기존 서버 DB의 옛 과대 비용은 UTC 자정 이후 자연 해소.
+- 서버·외부 API·SSH·배포·push 미실행. 로컬 커밋 예정.
+- 위험: caller가 이미 트랜잭션을 열었으면 `generate_detail`은 결과 변경을 그 트랜잭션에 남기며 호출자가 커밋·롤백한다. 실제 서버 DB는 확인하지 않았다.
+
 ### 2026-12-07 — Antigravity: `e91707d` 독립 리뷰 결함 6건 수정
 - 범위: `ai_notes.py`, `linkcollect_pipeline.py`(`run_ai_note`), `scripts/backfill_ai_notes.py`, `tests/test_ai_notes.py`, 이 기록만 추가.
 - 변경:
