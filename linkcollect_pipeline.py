@@ -82,7 +82,10 @@ def run_ai_note(app_module, job_id, config):
         if count >= maximum or cost >= maximum_usd:
             logging.info('AI notes daily cap reached job_id=%s count=%s cost=%.6f', job_id, count, cost)
             return
-        ai_notes.generate(db, job, api_json, config)
+        detail = ai_notes.generate_detail(db, job, api_json, config)
+        if detail.get('cap_reached'):
+            logging.info('AI notes daily cap reached job_id=%s count=%s cost=%.6f',
+                         job_id, detail.get('daily_count', count), detail.get('daily_cost', cost))
 
 
 def ensure_schema(db):
