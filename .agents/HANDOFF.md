@@ -48,6 +48,18 @@
 
 ## 세션 기록 (최신이 위)
 
+### 2026-12-07 — Antigravity: `e91707d` 독립 리뷰 결함 6건 수정
+- 범위: `ai_notes.py`, `linkcollect_pipeline.py`(`run_ai_note`), `scripts/backfill_ai_notes.py`, `tests/test_ai_notes.py`, 이 기록만 추가.
+- 변경:
+  1. `_usage()`/`run_note()`에서 `usage.cost`의 숫자 및 dict(`total_cost` 우선, 없으면 구성요소 합) 파싱을 방어하고, `None`/문자열/`bool`/음수/`NaN`/`inf`/비정상 값은 보정 추정(`_estimate_cost`, 0 기록 금지)으로 폴백, 토큰 필드도 비정수 시 0 처리. `run_note()` 예외 블록에서도 이중 예외가 새지 않으며 성공 본문은 비용 파싱 실패와 무관하게 저장.
+  2. `ensure_schema()`의 기존 DB 이관이 `last_attempt_at`이 비어 있는 기존 행도 `updated_at`(없으면 `created_at`)과 `cost_estimate`를 `ai_note_attempts`로 멱등 이관하도록 수정(과거 날짜는 오늘 집계 제외, 오늘 날짜만 포함).
+  3. `ensure_schema()`가 스키마/인덱스/미이관 행을 읽기 전용으로 먼저 확인해 실제 변경이 필요할 때만 쓰기 및 커밋(호출자 트랜잭션 유지)하도록 수정해 읽기 경로의 쓰기 락 제거.
+  4. `generate_detail()`/`generate()` 시작 시 `BEGIN IMMEDIATE` 단일 트랜잭션에서 `daily_usage()` 상한 확인 + 조건부 `pending` 전이(`rowcount==1`) + `ai_note_attempts` 예약 비용(`RESERVED_COST_ESTIMATE`) 기록을 원자화하고, 완료 후 실제 비용으로 갱신. `run_ai_note()`와 `backfill_ai_notes.py`도 일관 연동.
+  5. `daily_limits()`에서 `LINKCOLLECT_AI_NOTES_DAILY_MAX`·`LINKCOLLECT_AI_NOTES_DAILY_MAX_USD`를 `config`·`os.environ` 양쪽에서 읽고 빈 값·비숫자·음수는 기본값으로 폴백하도록 통일(`backfill`도 동일 함수 사용).
+  6. `ai_note_attempts`의 `UNIQUE(job_id, attempted_at)` 제약을 제거(기존 DB 자동 무손실 전환)하고 `attempted_at`·`job_id` 인덱스를 추가. `backfill`의 `spent`가 스킵된 기존 행 비용을 더하지 않도록 수정하고 `>=` 상한 조건을 일관화.
+- 검증: `python3 -m unittest discover -s tests` — 102개 전부 통과(기존 90 + 신규 12). 변경 Python 4개 `ast.parse(feature_version=(3, 9))`, `git diff --check` 통과. 실 외부 API·SSH·서버 배포·push 미실행(로컬 커밋만).
+- 위험: `ensure_schema()`에서 기존 `e91707d` `UNIQUE` 제약을 제거하기 위한 테이블 재생성은 마이그레이션 최초 1회 쓰기 락이 필요하며, 예약 비용(`RESERVED_COST_ESTIMATE=0.0155`)은 진행 중 호출 완료 전 크래시 시 당일 비용 집계에 보수적으로 남는다.
+
 ### 2026-12-07 — Codex: AI 노트 호출 예산·재시도 결함 수정
 - 범위: `ai_notes.py`, `linkcollect_pipeline.py`의 `run_ai_note`, `scripts/backfill_ai_notes.py`, `tests/test_ai_notes.py`, 이 기록. `scripts/ai_notes_pilot.py`는 참조만 확인했으며 변경하지 않았다.
 - 변경: UTC `last_attempt_at` 및 호출별 `ai_note_attempts` 기록으로 실호출 건수·당일 비용을 추적하고, 기존 노트 행의 최근 시도 기록은 멱등 마이그레이션으로 이관한다. 공통 실패 시도 상한은 2회이며 백필 `--max-attempts`도 같은 상수를 기본값으로 사용한다. backfill에 `--daily-max`와 당일 건수/USD 상한을 적용하고 오래된 pending(900초 초과)을 재대상화했다. 응답 `usage.cost` 우선 저장, 미지원 provider/model은 warning 처리한다.

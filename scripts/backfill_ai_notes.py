@@ -37,6 +37,8 @@ def main():
             parser.error('another backfill is running')
     db = sqlite3.connect(str(Path(args.db).resolve()) if args.live else 'file:{}?mode=ro'.format(Path(args.db).resolve()), uri=not args.live, timeout=20)
     db.row_factory = sqlite3.Row
+    if args.live:
+        db.execute('PRAGMA busy_timeout=20000')
     has_notes = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ai_notes'").fetchone()
     if args.live:
         ai_notes.ensure_schema(db)
@@ -55,7 +57,12 @@ def main():
             params.append((datetime.now(timezone.utc) - timedelta(seconds=ai_notes.PENDING_RETRY_SECONDS)).isoformat())
             if 'attempts' in note_cols:
                 params.append(args.max_attempts)
-    note_filter = '(n.job_id IS NULL OR ({}))'.format(' OR '.join(branches)) if note_join else '1=1'
+    if note_join and branches:
+        note_filter = '(n.job_id IS NULL OR ({}))'.format(' OR '.join(branches))
+    elif note_join:
+        note_filter = 'n.job_id IS NULL'
+    else:
+        note_filter = '1=1'
     rows = db.execute('''SELECT j.id,j.text,a.title,a.category,a.summary,a.cleaned_content,a.completeness_note,
         a.structure_type,a.location_name,a.location_address FROM jobs j JOIN analyses a ON a.job_id=j.id {join}
         WHERE {filter} ORDER BY j.created_at'''.format(join=note_join, filter=note_filter), tuple(params)).fetchall()
@@ -76,10 +83,11 @@ def main():
         db.close()
         return
     import linkcollect_app
-    config = linkcollect_app.load_env()
-    if args.daily_max is None:
-        args.daily_max = int(config.get('LINKCOLLECT_AI_NOTES_DAILY_MAX', os.environ.get('LINKCOLLECT_AI_NOTES_DAILY_MAX', ai_notes.DAILY_MAX)))
-    config['LINKCOLLECT_AI_NOTES_DAILY_MAX'] = args.daily_max
+    config = dict(linkcollect_app.load_env() or {})
+    if args.daily_max is not None:
+        config['LINKCOLLECT_AI_NOTES_DAILY_MAX'] = args.daily_max
+    daily_max, daily_max_usd = ai_notes.daily_limits(config)
+    config['LINKCOLLECT_AI_NOTES_DAILY_MAX'] = daily_max
     spent = 0.0
     for index, (job, unused_kind, unused_content) in enumerate(selected):
         if spent >= args.max_cost:
@@ -90,13 +98,18 @@ def main():
             print('daily cap reached: attempts={} cost_usd={:.6f} limits={}/${:.2f}'.format(
                 daily_count, daily_cost, daily_max, daily_max_usd))
             break
-        ai_notes.generate(db, job, pipeline.api_json, config, max_attempts=args.max_attempts)
-        row = db.execute('SELECT cost_estimate FROM ai_notes WHERE job_id=?', (job['id'],)).fetchone()
-        spent += float(row['cost_estimate'] or 0) if row else 0
-        print('{} cost_total={:.6f}'.format(job['id'], spent))
-        if spent > args.max_cost:
+        detail = ai_notes.generate_detail(db, job, pipeline.api_json, config, max_attempts=args.max_attempts)
+        if detail.get('cap_reached'):
+            print('daily cap reached: attempts={} cost_usd={:.6f} limits={}/${:.2f}'.format(
+                detail.get('daily_count', daily_count), detail.get('daily_cost', daily_cost),
+                detail.get('daily_max', daily_max), detail.get('daily_max_usd', daily_max_usd)))
             break
-        if index + 1 < len(selected):
+        if detail.get('attempted'):
+            spent += float(detail.get('cost_estimate') or 0)
+        print('{} cost_total={:.6f}'.format(job['id'], spent))
+        if spent >= args.max_cost:
+            break
+        if detail.get('attempted') and index + 1 < len(selected):
             time.sleep(args.sleep)
     db.close()
     if lock:
