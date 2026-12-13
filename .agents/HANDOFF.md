@@ -48,6 +48,15 @@
 
 ## 세션 기록 (최신이 위)
 
+### 2026-12-14 — Codex(테스트) + Claude Code(문서): Orca worktree setup/archive 스크립트 필요 여부 확인
+- 범위: 소스 변경 없음. `.agents/STATUS.md`, `.agents/WORKFLOW.md`, 이 기록만 변경.
+- 배경: Orca(워크트리/에이전트 오케스트레이션 앱)에 이 레포를 등록하면서, 새 워크트리 생성 시 자동 실행할 setup/archive 스크립트가 필요한지 확인.
+- 검증: Codex가 `python3 -m unittest discover -s tests` 실행 — `Ran 110 tests in 0.224s / OK`, 설치·시드 없이 `git worktree add` 체크아웃 상태 그대로 통과.
+- 결론: 순수 표준 라이브러리 프로젝트라 설치할 의존성이 없고, 로컬 워크트리에 복사할 비밀값(`.env`)도 없다(`LINKCOLLECT_ENV_FILE`은 Oracle 서버 전용). Orca setup/archive 스크립트 칸은 비워 둔다. `WORKFLOW.md`에 날짜 박아 기록.
+- 위임 메모: Codex 샌드박스가 `.agents/` 디렉터리 쓰기를 전부 거부(`operation not permitted`, 같은 레포의 다른 경로는 정상 — Codex CLI 자체 정책으로 보임, 레포·샌드박스 설정 문제 아님). `AGENTS.md`의 "Codex로만 수행하고 못 하면 중단·보고" 규칙에 따라 Codex는 테스트 실행까지만 하고 문서 3건은 중단·보고했고, 메인 세션(Claude Code)이 그 보고를 받아 직접 기록했다.
+- 서버 반영: 해당 없음(문서·확인 작업, 배포 없음). 커밋/푸시는 메인 세션이 수행.
+- 미해결: 없음.
+
 ### 2026-12-08 — Codex: `5b0dfa7` AI 노트 잔여 결함 수정
 - 범위: `ai_notes.py`, `tests/test_ai_notes.py`, 이 기록만 변경. `linkcollect_pipeline.py`와 `scripts/backfill_ai_notes.py` 호출 계약은 기존 경로 그대로 유지.
 - 변경: AI 노트 이관은 읽기 전용 선검사 후 `BEGIN IMMEDIATE` 안에서 상태를 재검사하고, caller transaction이면 SAVEPOINT로 보호한다. 이관 실패는 전체 롤백한다. 토큰 상한, 비용 응답 상한/폴백, 업데이트 예외 시 자체 트랜잭션 정리, 잘못된 daily max 경고, caller transaction 보존 테스트를 추가했다.

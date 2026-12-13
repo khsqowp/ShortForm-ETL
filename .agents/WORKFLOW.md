@@ -21,6 +21,10 @@ python3 -m unittest discover -s tests          # 2026-12-02 Mac: 35개 통과
 - 테스트는 외부 API를 부르지 않는다. 새 테스트도 네트워크·실제 DB 없이 쓴다.
 - 새 로직(분기, 파서, 검증)에는 테스트를 같이 추가한다.
 
+## Orca worktree 세팅
+
+**확인 2026-12-14 (Codex, `python3 -m unittest discover -s tests` 실행):** `Ran 110 tests in 0.224s / OK`, 설치·시드 작업 없이 `git worktree add`로 체크아웃한 상태 그대로 통과. 순수 표준 라이브러리 프로젝트라 Orca의 자동 setup/archive 스크립트가 할 일이 없다 — 설치할 의존성도, 워크트리에 복사할 로컬 비밀값(`.env`)도 없다(`LINKCOLLECT_ENV_FILE`은 Oracle 서버 전용 경로이지 Mac 워크트리와 무관, 위 "원칙" 참고). Orca 저장소 설정의 setup/archive 스크립트 칸은 비워 둔다.
+
 ## 배포 절차 (서버 반영)
 
 1. 서버 HEAD 확인: `git -C <서버경로> log --oneline -3`, `git status --short`. Mac HEAD와 다르면 먼저 맞춘다.
