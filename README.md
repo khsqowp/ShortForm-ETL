@@ -141,6 +141,19 @@ python3 link_proposals.py --vault /path/to/vault --apply [--dry-run]
 - `--apply`는 기존 연결 노트의 본문을 덮어쓰지 않고, AI 제안 섹션(`<!-- link-proposals:begin ... -->`)만 덧붙입니다.
 - `generated/index.jsonl`이 없으면 실행을 거부합니다. 투자 카테고리 노트는 제외합니다.
 
+## Obsidian 볼트 워크플로 (수동 단계만, 자동 실행 없음)
+
+아래 단계는 모두 사람이 직접 실행합니다. cron, launchd, 훅 등으로 자동 실행되는 것은 없습니다.
+
+1. **내보내기** (서버 DB → 볼트 `generated/`): `python3 obsidian_export.py --db <sqlite> --vault <vault>`
+2. **제안** (링크 쌍 제안): `python3 link_proposals.py --vault <vault>`
+3. **승인** (Obsidian에서 제안 노트 status 를 `approved` 로 변경)
+4. **병합 초안** (AI 호출, 기본은 dry-run): `python3 merge_drafts.py --vault <vault>` 로 대상을 확인한 뒤, `--live` 를 붙여 실행합니다. 상한은 `--max-drafts`(기본 3), `--max-cost`(기본 0.05 USD)이며 재시도는 호출당 1회입니다. 결과는 `curated/_inbox/merge_drafts/<id>.md`(status `pending_review`)에만 생깁니다.
+5. **채택**: 초안을 검토한 뒤 status 를 `approved` 로 바꾸고 `python3 merge_drafts.py --vault <vault> --accept <id>` 를 실행하면 `curated/merged/<slug>.md`로 복사되고 초안은 `applied` 가 됩니다. 같은 이름의 파일은 덮어쓰지 않고 거부합니다.
+6. **동기화** (Mac ↔ 서버): `scripts/sync_vault.sh [--dry-run] <vault>`. `generated/`와 `.linkcollect/`는 서버가 정본이라 `--delete`로 내려받고, `curated/`는 양방향(`rsync -u`, 새 파일 우선, `--delete` 없음)입니다. ssh 별칭 `oracleserver`를 씁니다. 볼트는 개발 코드 디렉터리(`~/CODE` 등) 아래나 이 저장소 안에는 둘 수 없습니다.
+
+`merge_drafts.py`의 AI 호출은 `ai_notes.py`의 `chat_completion`(OpenAI 호환, `LINKCOLLECT_AI_*` 설정)을 씁니다. 테스트는 모두 가짜 제공자로 실행되며 네트워크를 쓰지 않습니다.
+
 ## 주의 (disclaimer)
 
 이 도구는 **소유자 개인의 지식 아카이빙 전용**으로 만들어졌습니다. 보안/침투테스트 관련 콘텐츠를 분류할 수 있는 것은 소유자가 보안 진단 업무를 하면서 접하는 전문 자료를 개인적으로 정리하기 위함이며, 저작권이 있는 콘텐츠를 스크래핑하거나 재배포하는 용도로 사용하지 않습니다. 이 저장소를 가져가 사용하는 경우, 전송·보관·분석하는 콘텐츠의 저작권 및 각 플랫폼 이용약관 준수에 대한 책임은 전적으로 사용자 본인에게 있습니다. `yt-dlp`를 사용하는 다운로드 기능 역시 **공개된 콘텐츠만** 대상으로 하며, 로그인이나 비공개 접근 제한을 우회하지 않습니다.
