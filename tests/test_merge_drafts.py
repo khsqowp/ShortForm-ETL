@@ -160,6 +160,14 @@ class TestLiveGeneration(MergeDraftsBase):
         self.assertEqual(counts['stop'], 'max_cost')
         self.assertEqual(len(self.draft_files()), 1)
 
+    def test_observed_cost_raises_reserve_so_spend_never_passes_cap(self):
+        set_proposal_status(self.vault, ASYNC_A, ASYNC_B, 'approved')
+        api = FakeApi(cost=0.03)  # above the fixed reserve, so the second call must be refused
+        counts, _ = self.run_live(api, max_drafts=5, max_cost=0.05)
+        self.assertEqual(api.calls, 1)
+        self.assertEqual(counts['stop'], 'max_cost')
+        self.assertLessEqual(counts['spent_usd'], 0.05)
+
     def test_zero_cost_cap_makes_no_call(self):
         api = FakeApi()
         counts, _ = self.run_live(api, max_cost=0)

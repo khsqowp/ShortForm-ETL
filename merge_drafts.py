@@ -127,6 +127,9 @@ def run_generate(vault, live, max_drafts, max_cost, api_json_fn=None, config=Non
         api_json_fn, config = _live_provider()
     created = created or datetime.now().replace(microsecond=0).isoformat()
     spent = 0.0
+    # shortcut: the next call is reserved at the largest cost seen so far (fixed estimate before any call);
+    # upgrade to a prompt-size estimate if the first call can exceed RESERVED_COST_ESTIMATE in practice.
+    per_call = ai_notes.RESERVED_COST_ESTIMATE
     for pid, fm in todo:
         if counts['drafted'] >= max_drafts:
             counts['stop'] = 'max_drafts'
@@ -140,16 +143,17 @@ def run_generate(vault, live, max_drafts, max_cost, api_json_fn=None, config=Non
         messages = build_messages(fm, texts)
         reply = None
         for _ in range(MAX_ATTEMPTS):
-            if spent + ai_notes.RESERVED_COST_ESTIMATE > max_cost:
+            if spent + per_call > max_cost:
                 counts['stop'] = 'max_cost'
                 break
             counts['calls'] += 1
             try:
                 reply = ai_notes.chat_completion(config, messages, api_json_fn)
                 spent += reply['cost_estimate']
+                per_call = max(per_call, reply['cost_estimate'])
                 error = 'truncated' if reply['truncated'] else ('empty' if not reply['body'] else '')
             except Exception as exc:  # the call may have been billed; reserve its cost
-                spent += ai_notes.RESERVED_COST_ESTIMATE
+                spent += per_call
                 error = type(exc).__name__
             if not error:
                 break
