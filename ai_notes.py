@@ -704,6 +704,18 @@ def _usage(response):
     return raw, prompt, completion, cost
 
 
+def chat_completion(config, messages, api_json_fn, max_tokens=NOTE_MAX_TOKENS, timeout=60):
+    """One provider call reusing run_note's payload, usage and cost parsing. Transport errors propagate."""
+    payload = {'model': NOTE_MODEL, 'max_tokens': max_tokens, 'messages': messages, 'temperature': 0.2}
+    response = api_json_fn(config, '/chat/completions', payload, timeout=timeout)
+    usage, pt, ct, cost = _usage(response)
+    choices = response.get('choices') if isinstance(response, dict) else None
+    message = choices[0].get('message') if isinstance(choices, list) and choices and isinstance(choices[0], dict) else None
+    raw = message.get('content') if isinstance(message, dict) else None
+    return {'body': raw.strip() if isinstance(raw, str) else '', 'truncated': response_truncated(response),
+            'usage': usage, 'prompt_tokens': pt, 'completion_tokens': ct, 'cost_estimate': cost}
+
+
 def run_note(config, job, api_json_fn):
     kind = note_kind(job.get('category'), job.get('category_group'), job.get('structure_type'))
     content = source_content(job)
