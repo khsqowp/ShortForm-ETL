@@ -34,12 +34,12 @@ class PipelineHardeningTests(unittest.TestCase):
                 self.assertEqual(run.call_count, count)
                 self.assertEqual(sleeps, [30, 90][:count - 1])
 
-    def test_transient_network_errors_are_retried_then_classified(self):
+    def test_transient_network_errors_are_classified_without_inprocess_retry(self):
         with tempfile.TemporaryDirectory() as temp:
             binary = Path(temp) / 'yt-dlp'
             binary.touch()
             sleeps = []
-            results = [mock.Mock(returncode=1, stderr=b'HTTP Error 503: Service Unavailable') for _ in range(3)]
+            results = [mock.Mock(returncode=1, stderr=b'HTTP Error 503: Service Unavailable')]
             with mock.patch.object(pipeline, 'MEDIA', Path(temp) / 'media'), \
                     mock.patch.object(pipeline.subprocess, 'run', side_effect=results) as run:
                 result, error = pipeline.download_public_post(
@@ -47,8 +47,8 @@ class PipelineHardeningTests(unittest.TestCase):
                     {'LINKCOLLECT_YTDLP_BIN': str(binary)}, sleep_fn=sleeps.append)
         self.assertIsNone(result)
         self.assertTrue(error.startswith('[transient-network] '))
-        self.assertEqual(run.call_count, 3)
-        self.assertEqual(sleeps, [30, 90])
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(sleeps, [])
 
     def test_download_error_detail_is_redacted_capped_and_keeps_error_line(self):
         stderr = ('Reading URLs from STDIN - EOF (Ctrl+D) to end: ERROR: [Instagram] X: empty media response '
