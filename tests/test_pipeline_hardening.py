@@ -34,6 +34,45 @@ class PipelineHardeningTests(unittest.TestCase):
                 self.assertEqual(run.call_count, count)
                 self.assertEqual(sleeps, [30, 90][:count - 1])
 
+    def test_tiktok_photo_short_link_falls_back_to_gallery_dl_on_resolved_url(self):
+        canonical = 'https://www.tiktok.com/@user/photo/7713632308913392917?_r=1'
+        with tempfile.TemporaryDirectory() as temp:
+            temp_path = Path(temp)
+            binary = temp_path / 'yt-dlp'
+            gallery = temp_path / 'gallery-dl'
+            binary.touch()
+            gallery.touch()
+
+            def fake_run(command, **_kwargs):
+                if command[0] == str(binary):
+                    return mock.Mock(returncode=1, stderr=b'ERROR: Unsupported URL: https://www.tiktok.com/@user/photo/1')
+                directory = Path(command[command.index('--directory') + 1])
+                (directory / 'slide_1.jpg').write_bytes(b'jpg')
+                return mock.Mock(returncode=0, stderr=b'')
+
+            with mock.patch.object(pipeline, 'DATA', temp_path), \
+                    mock.patch.object(pipeline, 'MEDIA', temp_path / 'media'), \
+                    mock.patch.object(pipeline.urllib.request, 'urlopen') as urlopen, \
+                    mock.patch.object(pipeline.subprocess, 'run', side_effect=fake_run) as run:
+                urlopen.return_value.geturl.return_value = canonical
+                result, error = pipeline.download_public_post(
+                    {'id': 'job2', 'url': 'https://lite.tiktok.com/t/ZSGfJ6hsV'},
+                    {'LINKCOLLECT_YTDLP_BIN': str(binary), 'LINKCOLLECT_GALLERYDL_BIN': str(gallery)},
+                    sleep_fn=lambda _seconds: None)
+        self.assertEqual(error, '')
+        self.assertEqual(result['media_name'], 'slide_1.jpg')
+        self.assertEqual(run.call_args_list[1][0][0][-1], canonical)
+        self.assertEqual(run.call_count, 2)
+
+    def test_resolve_tiktok_short_link_rejects_non_public_target(self):
+        with mock.patch.object(pipeline.urllib.request, 'urlopen') as urlopen:
+            urlopen.return_value.geturl.return_value = 'http://169.254.169.254/latest/meta-data/'
+            self.assertEqual(pipeline.resolve_tiktok_short_link('https://lite.tiktok.com/t/abc'),
+                             'https://lite.tiktok.com/t/abc')
+        with mock.patch.object(pipeline.urllib.request, 'urlopen', side_effect=urllib.error.URLError('down')):
+            self.assertEqual(pipeline.resolve_tiktok_short_link('https://lite.tiktok.com/t/abc'),
+                             'https://lite.tiktok.com/t/abc')
+
     def test_transcribe_cache_argument_and_nonzero_log_metadata_only(self):
         with tempfile.TemporaryDirectory() as temp:
             with mock.patch.object(pipeline, 'DATA', Path(temp)), \
