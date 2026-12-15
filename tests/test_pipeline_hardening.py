@@ -13,7 +13,7 @@ class PipelineHardeningTests(unittest.TestCase):
         cases = [
             ("This content isn't available to everyone", 'audience-restricted', 1),
             ('Login required', 'login-required', 1),
-            ('Unsupported URL', 'unsupported-photo', 1),
+            ('Unsupported URL', 'unsupported-url', 1),
             ('HTTP Error 429: Too Many Requests', 'transient-rate-limit', 3),
             ('extractor exploded', 'other', 1),
         ]
@@ -33,6 +33,88 @@ class PipelineHardeningTests(unittest.TestCase):
                 self.assertNotIn('secret', error)
                 self.assertEqual(run.call_count, count)
                 self.assertEqual(sleeps, [30, 90][:count - 1])
+
+    def test_transient_network_errors_are_retried_then_classified(self):
+        with tempfile.TemporaryDirectory() as temp:
+            binary = Path(temp) / 'yt-dlp'
+            binary.touch()
+            sleeps = []
+            results = [mock.Mock(returncode=1, stderr=b'HTTP Error 503: Service Unavailable') for _ in range(3)]
+            with mock.patch.object(pipeline, 'MEDIA', Path(temp) / 'media'), \
+                    mock.patch.object(pipeline.subprocess, 'run', side_effect=results) as run:
+                result, error = pipeline.download_public_post(
+                    {'id': 'job2', 'url': 'https://www.youtube.com/watch?v=abc'},
+                    {'LINKCOLLECT_YTDLP_BIN': str(binary)}, sleep_fn=sleeps.append)
+        self.assertIsNone(result)
+        self.assertTrue(error.startswith('[transient-network] '))
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual(sleeps, [30, 90])
+
+    def test_download_error_detail_is_redacted_capped_and_keeps_error_line(self):
+        stderr = ('Reading URLs from STDIN - EOF (Ctrl+D) to end: ERROR: [Instagram] X: empty media response '
+                  'cookie=abc123 Authorization: Bearer tok123 https://example.test/p?sessionid=zz '
+                  'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdef ' + 'word ' * 200)
+        error = pipeline._download_error('msg', stderr, 1)
+        raw = error.split(' | raw: ', 1)[1]
+        self.assertTrue(error.startswith('[empty-media] msg | raw: '))
+        self.assertNotIn('Reading URLs', raw)
+        for secret in ('abc123', 'tok123', 'zz', 'example.test', 'ABCDEFGHIJKLMNOP'):
+            self.assertNotIn(secret, raw)
+        self.assertLessEqual(len(raw), 500 + len(' rc=1'))
+
+    def test_download_error_class_reads_stored_prefix(self):
+        self.assertEqual(pipeline.download_error_class('[transient-network] x | raw: y'), 'transient-network')
+        self.assertEqual(pipeline.download_error_class('old message without class'), 'unclassified')
+        self.assertEqual(pipeline.download_error_class(None), 'unclassified')
+
+    def _run_process_one_with_download_error(self, attempts, download_error):
+        class Result:
+            def __init__(self, row):
+                self.row = row
+            def fetchone(self):
+                return self.row
+        class Db:
+            def __init__(self):
+                self.writes = []
+            def execute(self, query, params=()):
+                if query.startswith('SELECT * FROM jobs'):
+                    return Result({'id': 'j1', 'url': 'https://www.instagram.com/p/x/', 'text': '', 'media_path': ''})
+                if query.startswith('SELECT analysis_attempts'):
+                    return Result({'analysis_attempts': attempts})
+                self.writes.append((query, params))
+                return Result(None)
+            def commit(self):
+                pass
+        db = Db()
+        class Context:
+            def __enter__(self):
+                return db
+            def __exit__(self, *args):
+                return False
+        app = mock.Mock()
+        app.db_conn.return_value = Context()
+        app.load_env.return_value = {}
+        with mock.patch.object(pipeline, 'download_public_post', return_value=(None, download_error)), \
+                mock.patch.object(pipeline, 'ensure_schema'):
+            outcome = pipeline.process_one(app, 'j1')
+        return outcome, db.writes
+
+    def test_process_one_requeues_transient_download_failure_once(self):
+        outcome, writes = self._run_process_one_with_download_error(0, '[transient-network] x | raw: y')
+        self.assertEqual(outcome, 'download_retrying')
+        self.assertIn((1, 'j1'), [params for query, params in writes if "analysis_attempts=?" in query])
+        self.assertTrue(any("status='received'" in query for query, _ in writes))
+        self.assertFalse(any("'download_failed'" in query for query, _ in writes))
+
+    def test_process_one_gives_up_on_transient_download_after_second_attempt(self):
+        outcome, writes = self._run_process_one_with_download_error(1, '[transient-network] x | raw: y')
+        self.assertEqual(outcome, 'download_failed')
+        self.assertTrue(any("status='download_failed'" in query for query, _ in writes))
+
+    def test_process_one_does_not_retry_permanent_download_failure(self):
+        outcome, writes = self._run_process_one_with_download_error(0, '[login-required] x | raw: y')
+        self.assertEqual(outcome, 'download_failed')
+        self.assertFalse(any("status='received'" in query for query, _ in writes))
 
     def test_tiktok_photo_short_link_falls_back_to_gallery_dl_on_resolved_url(self):
         canonical = 'https://www.tiktok.com/@user/photo/7713632308913392917?_r=1'
