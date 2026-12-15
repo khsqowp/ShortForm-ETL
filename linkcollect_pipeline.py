@@ -23,7 +23,7 @@ import urllib.request
 import uuid
 from place_groups import classify_group
 from place_keywords import validate_keywords
-from error_classifier import classify_error
+from error_classifier import TRANSIENT_CLASSES, classify_error, user_message
 from faithfulness_guard import assess_faithfulness
 import glob
 import unicodedata
@@ -234,17 +234,29 @@ def _stt_debug(reason, job_id='', length_ratio=''):
 
 
 def _safe_download_detail(stderr):
+    """Summarize downloader stderr for the DB error column; never keep URLs, cookies or tokens."""
     text = str(stderr or '')
+    if 'ERROR' in text:
+        text = text[text.index('ERROR'):]  # drop yt-dlp preamble such as "Reading URLs from STDIN"
     text = re.sub(r'https?://[^\s]+', '[URL]', text, flags=re.I)
-    text = re.sub(r'(?i)\b(cookie|authorization|token|api[_-]?key|sessionid)\b\s*[:=]\s*[^\s,;]+', r'\1=[REDACTED]', text)
-    text = re.sub(r'(?i)(--cookies?\s+)[^\s]+', r'\1[REDACTED]', text)
-    return re.sub(r'\s+', ' ', text).strip()[:400]
+    text = re.sub(r'(?i)(--cookies?(?:-from-browser)?\s+)\S+', r'\1[REDACTED]', text)
+    text = re.sub(r'(?i)\bbearer\s+\S+', 'Bearer [REDACTED]', text)
+    text = re.sub(r'(?i)\b(cookies?|set-cookie|authorization|token|csrftoken|sessionid|ds_user_id|api[_-]?key|password|secret)\b\s*[:=]\s*[^\s,;]+',
+        r'\1=[REDACTED]', text)
+    text = re.sub(r'\b[A-Za-z0-9_\-]{32,}\b', '[REDACTED]', text)
+    return re.sub(r'\s+', ' ', text).strip()[:500]
 
 
 def _download_error(message, error_text='', returncode=None):
     detail = _safe_download_detail(error_text)
     raw = '{}{}'.format(detail, ' rc={}'.format(returncode) if returncode is not None else '')
-    return '[{}] {} | raw: {}'.format(classify_error(error_text), message, raw[:400] or 'no downloader detail')
+    return '[{}] {} | raw: {}'.format(classify_error(error_text), message, raw[:500] or 'no downloader detail')
+
+
+def download_error_class(download_error):
+    """Read the class back from a stored '[class] message | raw: ...' download error."""
+    match = re.match(r'\[([a-z-]+)\]', str(download_error or ''))
+    return match.group(1) if match else 'unclassified'
 
 
 HERMES_HTTP_BRIDGE = r'''import json, os, sys, urllib.request
@@ -838,6 +850,7 @@ def download_public_post(job, config, sleep_fn=None):
             proc = None
             detail_text = type(exc).__name__
         classification = classify_error(detail_text)
+        # Only rate limits retry in-process; network errors go back through process_one's requeue path.
         if classification != 'transient-rate-limit' or attempt == 2:
             break
     failure_returncode = proc.returncode if proc else None
@@ -868,8 +881,7 @@ def download_public_post(job, config, sleep_fn=None):
                     failure_returncode = None
                 files = [Path(item) for item in glob.glob(str(dest_dir / '*')) if Path(item).is_file()]
         if not files:
-            message = '사이트에서 공개 미디어를 제공하지 않았거나 로그인이 필요합니다. 접근 제한은 우회하지 않습니다.'
-            return None, _download_error(message, detail_text, failure_returncode)
+            return None, _download_error(user_message(classify_error(detail_text)), detail_text, failure_returncode)
     info_files = [p for p in files if p.name.endswith('.info.json')]
     info = {}
     if info_files:
@@ -893,7 +905,7 @@ def download_public_post(job, config, sleep_fn=None):
     candidates = videos or images
     candidates.sort(key=lambda p: p.name)
     if not candidates:
-        return None, '게시물 메타데이터는 가져왔지만 분석할 이미지나 영상을 받지 못했습니다.'
+        return None, _download_error('게시물 메타데이터는 가져왔지만 분석할 이미지나 영상을 받지 못했습니다.', detail_text, failure_returncode)
     media = candidates[0]
     title = str(info.get('title') or '')[:300]
     caption = str(info.get('description') or '')[:20000]
@@ -1339,6 +1351,18 @@ def process_one(app_module, job_id):
         subtitle_text = ''
         if job.get('url') and not job.get('media_path'):
             download, download_error = download_public_post(job, app_module.load_env())
+            if download is None and download_error_class(download_error) in TRANSIENT_CLASSES:
+                # Transient failures take the normal retry path: first failure -> received, second -> fall through.
+                with app_module.db_conn() as db:
+                    ensure_schema(db)
+                    attempts_row = db.execute('SELECT analysis_attempts FROM jobs WHERE id=?', (job_id,)).fetchone()
+                    attempts = (attempts_row['analysis_attempts'] if attempts_row else 0) + 1
+                    if attempts < 2:
+                        db.execute("UPDATE jobs SET status='received', analysis_attempts=? WHERE id=?", (attempts, job_id))
+                        db.execute('''INSERT INTO analyses(job_id,status,error,analyzed_at) VALUES(?,?,?,?)
+                            ON CONFLICT(job_id) DO UPDATE SET status=excluded.status,error=excluded.error,analyzed_at=excluded.analyzed_at''',
+                            (job_id, 'failed', download_error, utc_now()))
+                        return 'download_retrying'
             if download is None:
                 text_caption = str(job.get('text') or '').strip()
                 job_url = str(job.get('url') or '').strip()
