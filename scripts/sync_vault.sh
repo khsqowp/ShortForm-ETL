@@ -76,6 +76,7 @@ run_rsync() {
 REMOTE_LC="$REMOTE_HOST:$REMOTE_VAULT/LinkCollect"
 LOCAL_LC="$VAULT/LinkCollect"
 
+mkdir -p "$LOCAL_LC/curated"
 run_rsync "pull generated/ (server is source of truth, --delete)" --delete \
     "$REMOTE_LC/generated/" "$LOCAL_LC/generated/"
 run_rsync "pull .linkcollect/ (server is source of truth, --delete)" --delete \
