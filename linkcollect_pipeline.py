@@ -792,6 +792,20 @@ def parse_subtitle(path):
     return '\n'.join(lines)[:30000]
 
 
+def resolve_tiktok_short_link(url):
+    """lite.tiktok.com/t/ links redirect to the canonical post, which gallery-dl cannot follow itself."""
+    try:
+        request = urllib.request.Request(url, method='HEAD')
+        response = urllib.request.urlopen(request, timeout=15)
+        try:
+            final_url = response.geturl()
+        finally:
+            response.close()
+    except (OSError, ValueError):
+        return url
+    return final_url if supported_public_url(final_url) else url
+
+
 def download_public_post(job, config, sleep_fn=None):
     """Download a public supported post without cookies or login workarounds."""
     url = str(job.get('url') or '')
@@ -834,15 +848,16 @@ def download_public_post(job, config, sleep_fn=None):
             host = (parsed.hostname or '').lower().rstrip('.')
         except ValueError:
             host = ''
-        is_x_host = any(hostname_matches(host, base) for base in ('x.com', 'twitter.com'))
-        if is_x_host:
+        is_photo_host = any(hostname_matches(host, base) for base in ('x.com', 'twitter.com', 'tiktok.com'))
+        if is_photo_host:
+            gallery_url = resolve_tiktok_short_link(url) if hostname_matches(host, 'tiktok.com') else url
             gallerydl = env_value(config, 'LINKCOLLECT_GALLERYDL_BIN',
                 '/home/opc/My_Archive/TELEGRAM_KHSQOWP_LinkCollectbot/tools/gallery-dl-venv/bin/gallery-dl')
             if not Path(gallerydl).is_file():
                 gallerydl = shutil.which('gallery-dl') or ''
             if gallerydl:
                 try:
-                    gallery_proc = subprocess.run([gallerydl, '--config-ignore', '--directory', str(dest_dir), url],
+                    gallery_proc = subprocess.run([gallerydl, '--config-ignore', '--directory', str(dest_dir), gallery_url],
                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600, check=False)
                     gallery_error = gallery_proc.stderr.decode('utf-8', errors='replace') if isinstance(gallery_proc.stderr, bytes) else str(gallery_proc.stderr or '')
                     if gallery_error:
