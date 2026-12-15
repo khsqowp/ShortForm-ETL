@@ -125,6 +125,22 @@ systemctl --user enable --now linkcollect.service
 | 네이버 클라우드 플랫폼 Maps API | 장소 지오코딩 + 대시보드 지도 렌더링 | 장소 좌표 없이 이름/주소만 저장 |
 | Telegram Bot API | 메시지 수신/응답 | 봇 수신 기능 비활성 |
 
+## Obsidian 연결 제안 (`link_proposals.py`)
+
+`obsidian_export.py`로 만든 볼트의 링크 노트끼리 관련 있을 만한 쌍을 제안합니다. 네트워크·AI 호출 없이 표준 라이브러리만 사용합니다(TF-IDF 코사인 + 태그 자카드 보너스, 한글은 글자 bigram 포함).
+
+```bash
+# 1) 제안 생성 (또는 --dry-run 으로 변경 예정만 확인)
+python3 link_proposals.py --vault /path/to/vault [--min-score 0.2] [--top-k 3] [--dry-run]
+# 2) 제안 노트(curated/_inbox/proposals/*.md)의 status 를 approved 로 바꾼 뒤
+python3 link_proposals.py --vault /path/to/vault --apply [--dry-run]
+```
+
+- 쓰기는 `LinkCollect/curated/_inbox/proposals/`와 `LinkCollect/curated/connections/`에만 합니다. `generated/`와 다른 `curated/` 파일은 건드리지 않습니다.
+- status 는 `pending` → `approved`(적용 대상) / `rejected`(다시 제안하지 않음) → `applied`(자동 변경). 재실행해도 기존 제안의 status 는 유지되며, 거절·적용된 제안은 md 를 지워도 다시 만들어지지 않습니다.
+- `--apply`는 기존 연결 노트의 본문을 덮어쓰지 않고, AI 제안 섹션(`<!-- link-proposals:begin ... -->`)만 덧붙입니다.
+- `generated/index.jsonl`이 없으면 실행을 거부합니다. 투자 카테고리 노트는 제외합니다.
+
 ## 주의 (disclaimer)
 
 이 도구는 **소유자 개인의 지식 아카이빙 전용**으로 만들어졌습니다. 보안/침투테스트 관련 콘텐츠를 분류할 수 있는 것은 소유자가 보안 진단 업무를 하면서 접하는 전문 자료를 개인적으로 정리하기 위함이며, 저작권이 있는 콘텐츠를 스크래핑하거나 재배포하는 용도로 사용하지 않습니다. 이 저장소를 가져가 사용하는 경우, 전송·보관·분석하는 콘텐츠의 저작권 및 각 플랫폼 이용약관 준수에 대한 책임은 전적으로 사용자 본인에게 있습니다. `yt-dlp`를 사용하는 다운로드 기능 역시 **공개된 콘텐츠만** 대상으로 하며, 로그인이나 비공개 접근 제한을 우회하지 않습니다.
