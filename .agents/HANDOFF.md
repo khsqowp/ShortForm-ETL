@@ -48,6 +48,30 @@
 
 ## 세션 기록 (최신이 위)
 
+### 2026-12-15 — Antigravity: `70dfaac` SQLite → Obsidian 단방향 내보내기 도구(`obsidian_export.py`) 구현
+- 범위: `obsidian_export.py`(신규), `tests/test_obsidian_export.py`(신규), `.agents/STATUS.md`(claim 추가 및 완료), `.agents/HANDOFF.md`(이 기록). 그 외 파일 미수정.
+- 커밋: `3f39fba` (`docs: claim obsidian export in STATUS`), `70dfaac` (`feat: add one-way Obsidian export`), 이 문서 갱신 커밋 별도.
+- 사용법:
+  - `python3 obsidian_export.py --db PATH --vault DIR [--include-investment] [--dry-run] [--only-job ID]`
+  - DB는 SQLite URI `?mode=ro` + `PRAGMA query_only = ON` 읽기 전용으로만 열며, 운영 DB를 수정하거나 생성하지 않는다.
+  - 기본 실행은 실제 쓰기이며 `--dry-run`은 변경 계획만 출력하고 vault에 어떠한 파일·디렉터리도 만들지 않는다.
+  - `--only-job ID`는 해당 job의 링크 노트만 갱신하며 다른 노트·허브·장소·orphan에는 손대지 않는다.
+- Vault 구조(`<vault>/LinkCollect/`):
+  - `generated/links/<stable_id>.md`: 링크(job) 1건당 노트. 파일명은 `jobs.id` 기반 안전 ID로 고정(제목 변경 시 불변, 제목은 frontmatter `title`/`aliases`). frontmatter(`id`, `title`, `aliases`, `url`, `source`, `category`, `tags`, `places`, `created`, `exported`, `content_sha256`, `ai_note`, `ai_note_kind`, `type: link`, `status`), 본문(요약, 정제 본문, 장소, 키워드, `[[hubs/...]]` 위키링크, `## AI 보강 노트 (자동 생성, 원문 아님)` + 면책 + `[n] URL` / 죽은 출처 `(접속 불가)`).
+  - `generated/hubs/category-<slug>.md`, `generated/hubs/tag-<slug>.md`, `generated/places/<slug-or-id>.md`: 허브·장소 집계 노트(장소는 주소·좌표·안전 지도 URL 포함, 동명 충돌 시 `-<id>` 접미사).
+  - `generated/index.jsonl`: 링크당 1줄 JSON(`id`, `title`, `url`, `category`, `tags`, `places`, `created_at`, `summary`, `ai_note_status`, `ai_note_excerpt`, `content_sha256`).
+  - `generated/_orphaned/`: DB에서 사라진 기존 내보내기 파일의 비파괴 이동 폴더.
+  - `curated/`: 사람·AI 편집 영역. 최초 1회 `README.md`, `_inbox/`, `merges/`만 생성하고 이후 어떤 파일도 수정·삭제하지 않음.
+  - `.linkcollect/manifest.json`: 생성 파일별 sha256, job별 source hash/`exported_at`, `curated_initialized`, `last_run_at`.
+- 정책:
+  - 덮어쓰기 보호: 쓰기 전 `manifest.json`의 sha256과 디스크 sha256을 대조해 외부 편집이 감지되면 원본을 유지하고 새 내용을 `curated/_inbox/conflict-<id>-<timestamp>.md`로 기록. 내용이 같으면 쓰지 않아 mtime 보존(idempotent).
+  - 투자 카테고리 제외: `analyses.category`/`knowledge_items.category`/`places.category_group`에 `investment` 또는 `투자`가 포함되면 기본 제외(`--include-investment`로만 포함)하고 제외 건수를 보고서에 출력.
+  - AI 노트 필터: `ai_notes.ENABLED_NOTE_KINDS`(`development`, `security`)이면서 `status='done'`인 경우만 내보내고, 없거나 `failed`/비허용 kind(`restaurant` 등)는 `ai_note: none` 처리.
+  - 안전·보안: 경로 탈출(`..`/제어문자/장문) 차단 및 vault 내부 경로 검증, YAML 단일행 이중따옴표 직렬화 및 제목·태그의 개행/`---`/`[[`/`]]` 무력화, URL은 `http(s)`만 링크, CLI 출력은 건수·상대경로만 출력(본문·비밀값 미출력).
+- 검증: `python3 -m unittest discover -s tests` — 124개 전부 통과(기존 112 + 신규 12). `obsidian_export.py`, `tests/test_obsidian_export.py`에 대해 `ast.parse(feature_version=(3, 9))` 및 `git diff --check` 통과.
+- 서버 반영: 미배포(로컬 브랜치 `khsqowp/obsidian-export` 커밋만 완료; SSH·push·운영 DB 조회 미실행).
+- 미해결/위험: 실제 서버 운영 DB에 대한 통합 실행은 미실시(합성 fixture 테스트만 수행). `--only-job` 단독 실행 시 해당 링크 노트만 갱신하고 `hubs/`·`places/`·`index.jsonl` 전체 재집계는 전체 실행 시 반영된다.
+
 ### 2026-12-14 — Codex(테스트) + Claude Code(문서): Orca worktree setup/archive 스크립트 필요 여부 확인
 - 범위: 소스 변경 없음. `.agents/STATUS.md`, `.agents/WORKFLOW.md`, 이 기록만 변경.
 - 배경: Orca(워크트리/에이전트 오케스트레이션 앱)에 이 레포를 등록하면서, 새 워크트리 생성 시 자동 실행할 setup/archive 스크립트가 필요한지 확인.
