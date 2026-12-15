@@ -850,7 +850,8 @@ def download_public_post(job, config, sleep_fn=None):
             proc = None
             detail_text = type(exc).__name__
         classification = classify_error(detail_text)
-        if classification not in TRANSIENT_CLASSES or attempt == 2:
+        # Only rate limits retry in-process; network errors go back through process_one's requeue path.
+        if classification != 'transient-rate-limit' or attempt == 2:
             break
     failure_returncode = proc.returncode if proc else None
     files = [Path(item) for item in glob.glob(str(dest_dir / '*')) if Path(item).is_file()]
