@@ -48,6 +48,15 @@
 
 ## 세션 기록 (최신이 위)
 
+### 2026-12-16 — Claude Code (Haiku 5.5): 병합 초안 `merge_drafts.py` + 볼트 동기화 `scripts/sync_vault.sh`
+- 브랜치 `khsqowp/merge-drafts`(origin/main `338c385` 기준). 커밋: claim `861b2bf`, `0cdf8de`(ai_notes `chat_completion` 추가만), `0e65cdf`(merge_drafts), `fb4f947`(sync 스크립트·테스트), `a29dbcb`(README 워크플로 절), `274f436`(비용 예약 수정), 이 기록 커밋.
+- 변경: `merge_drafts.py`, `tests/test_merge_drafts.py`, `ai_notes.py`(함수 추가만, `run_note` 변경 없음), `scripts/sync_vault.sh`, `tests/test_sync_vault.py`, `README.md`(워크플로 절), `.agents/STATUS.md`, `.agents/HANDOFF.md`.
+- 병합 초안: 기본 dry-run(호출 0). `--live`에서만 `pipeline.api_json`을 `ai_notes.chat_completion`으로 호출. 상한 `--max-drafts`(3), `--max-cost`(0.05 USD). 호출당 최대 2회 시도(재시도 1회). 실패·잘림·빈 응답은 파일 미작성. 승인된 제안 중 초안이 없는 것만 처리. 출력은 `curated/_inbox/merge_drafts/`만. `--accept <id>`는 status가 `approved`인 초안만 `curated/merged/<slug>.md`로 복사(`x` 모드라 덮어쓰기 없음)하고 초안을 `applied`로 바꾼다. 원본 URL·위키링크는 결정적으로 복사하고 AI 본문은 마커 사이에 둔다.
+- 볼트 동기화: 대상 `oracleserver:/home/opc/My_Archive/linkcollect-vault/LinkCollect/{generated,.linkcollect,curated}`. `generated/`·`.linkcollect/`는 `--delete`로 pull, `curated/`는 `rsync -u` 양방향(삭제 없음). 가드: 로컬 인자 필수, `/Users/user/CODE` 아래 거부, 이 저장소 안 거부, `LinkCollect/` 없으면 거부. `--dry-run` 전달. 자동 실행 없음.
+- 검증: `python3 -m unittest discover -s tests` 177개 통과(python3 3.15.3, `/usr/bin/python3` 3.9.6 각각). `ast.parse(feature_version=(3,9))` 변경 파일 4개 통과, `bash -n` 통과, `git diff --check origin/main` 통과. 동기화 테스트는 가짜 `rsync`를 PATH에 두고 호출 인자만 기록. macOS `/bin/bash` 3.2에서 실행됨.
+- 실행하지 않은 것: 실제 AI 호출(0회), 서버·SSH 접속(0회), 실제 rsync(0회, dry-run도 ssh를 열므로 제외), push, 서버 배포. 실제 볼트로 `--live`나 동기화를 돌린 적 없음.
+- 미해결·후속: (1) 사용자 승인 후 `scripts/sync_vault.sh --dry-run <볼트>`로 rsync 옵션과 `openrsync`(macOS 기본) 호환 확인. 현재 Mac의 rsync는 Homebrew 3.5.2라 `--stats` 출력이 다를 수 있다. (2) 비용 예약은 고정 추정치(`RESERVED_COST_ESTIMATE`)에서 시작하고 이후 관측 최대치로 올라간다. 첫 호출이 예약보다 비싸면 상한을 넘을 수 있다(코드에 `shortcut:` 주석). (3) 일일 상한(`ai_notes` DB 기반 `daily_usage`)은 볼트 도구에 적용하지 않았다. 볼트 도구는 DB를 쓰지 않는다. (4) `--accept` 후 `link_proposals.py --apply`와의 순서는 테스트하지 않았다. 두 도구는 제안 md의 status를 각각 건드리므로, 같은 제안을 둘 다 처리하면 어느 쪽이 이기는지 확인이 필요하다. (5) 실제 Obsidian에서 `curated/merged/`와 `merge_drafts/` 노트 렌더링 확인은 안 했다.
+
 ### 2026-12-16 — Claude Code (Haiku 5.5): 링크 제안 도구 `link_proposals.py`
 - 범위: `link_proposals.py`, `tests/test_link_proposals.py`, README 사용법 절(신규). 브랜치 `khsqowp/link-proposals`, origin/main `d611faf` 기준. 푸시·서버·실제 볼트 실행 안 함.
 - 커밋: `59a36ba` STATUS claim → `0f07582` feat → `a2bd11a` test → `d61fc58` README.
