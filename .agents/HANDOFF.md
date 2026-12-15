@@ -48,6 +48,15 @@
 
 ## 세션 기록 (최신이 위)
 
+### 2026-12-16 — Claude Code (Haiku 5.5): 링크 제안 도구 `link_proposals.py`
+- 범위: `link_proposals.py`, `tests/test_link_proposals.py`, README 사용법 절(신규). 브랜치 `khsqowp/link-proposals`, origin/main `d611faf` 기준. 푸시·서버·실제 볼트 실행 안 함.
+- 커밋: `59a36ba` STATUS claim → `0f07582` feat → `a2bd11a` test → `d61fc58` README.
+- 동작: `generated/index.jsonl` + `generated/links/*.md`를 읽어 TF-IDF 코사인(제목·태그·장소·카테고리·AI 노트 본문, 한글 bigram) + 태그 자카드 보너스(0.2). 기본 `--min-score 0.2`, `--top-k 3`. 쓰기는 `curated/_inbox/proposals/`(제안 md + `proposals.jsonl`)와 `--apply` 시 `curated/connections/`만. 거절·적용 상태는 `proposals.jsonl`에 남겨 md를 지워도 재생성하지 않는다. `--apply`는 기존 노트 본문을 덮어쓰지 않고 `link-proposals` 마커 섹션만 덧붙인다.
+- 검증: `python3 -m unittest discover -s tests`: python3(3.15.3) 148개 통과, `/usr/bin/python3`(3.9.6) 148개 통과. 신규 테스트 10개 포함. 변경 Python 2개 `ast.parse(feature_version=(3, 9))`와 `git diff --check` 통과.
+- 미실행: 실제 볼트 실행, 서버, push.
+- 한계: 스펙대로 `summary`는 임베딩 입력에서 뺐다. AI 노트가 없는 노트끼리는 유사도가 약하다. 쌍 탐색은 O(N²)라 수천 노트 규모에서는 느려질 수 있다. 기존 노트에 `ai_augmented` 키가 이미 있으면 값을 바꾸지 않는다.
+- 후속: 임계값과 `summary` 포함 여부는 실제 볼트로 확인 후 조정.
+
 ### 2026-12-15 — Antigravity: `70dfaac` SQLite → Obsidian 단방향 내보내기 도구(`obsidian_export.py`) 구현
 - 범위: `obsidian_export.py`(신규), `tests/test_obsidian_export.py`(신규), `.agents/STATUS.md`(claim 추가 및 완료), `.agents/HANDOFF.md`(이 기록). 그 외 파일 미수정.
 - 커밋: `3f39fba` (`docs: claim obsidian export in STATUS`), `70dfaac` (`feat: add one-way Obsidian export`), 이 문서 갱신 커밋 별도.

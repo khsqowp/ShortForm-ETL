@@ -15,7 +15,7 @@
 | Codex | `ai_notes.py`, `scripts/ai_notes_pilot.py`, `scripts/backfill_ai_notes.py`, `tests/test_ai_notes.py`, `linkcollect_pipeline.py` 호출부, `.agents/HANDOFF.md` | 2026-12-04 | 완료 | 개선 프롬프트 및 truncated 실패 처리; 커밋 기록은 HANDOFF 참조 |
 | Codex | Orca worktree setup/archive 스크립트 필요 여부 확인 | 2026-12-14 | 완료 | 테스트 실행은 Codex가 수행, 문서 3건(`WORKFLOW.md`/`STATUS.md`/`HANDOFF.md`)은 Codex 샌드박스가 `.agents/` 쓰기를 거부해 메인 세션(Claude Code)이 직접 기록 |
 | Antigravity | `obsidian_export.py`, `tests/test_obsidian_export.py`, `.agents/STATUS.md`, `.agents/HANDOFF.md` | 2026-12-15 | 완료 | SQLite → Obsidian 단방향 내보내기 구현 (`70dfaac`, 미배포) |
-| Claude Code (Haiku 5.5) | `link_proposals.py`, `tests/test_link_proposals.py`, README 사용법 절 (Obsidian 볼트 → 링크 제안, 네트워크·AI 호출 없음) | 2026-12-16 | 진행 중 | 브랜치 `khsqowp/link-proposals`, 푸시 안 함 |
+| Claude Code (Haiku 5.5) | `link_proposals.py`, `tests/test_link_proposals.py`, README 사용법 절 (Obsidian 볼트 → 링크 제안, 네트워크·AI 호출 없음) | 2026-12-16 | 완료 | 브랜치 `khsqowp/link-proposals` (`0f07582`, `a2bd11a`, `d61fc58`). 푸시·서버 반영 안 함 |
 
 ## 저장소 상태 (이전 세션 확인: 2026-12-02; 현재 Git 요약은 아래 최신 세션 기록)
 
