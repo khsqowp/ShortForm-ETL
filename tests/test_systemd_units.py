@@ -50,8 +50,8 @@ class UnitFiles(unittest.TestCase):
     def test_exec_starts_run_only_export_then_link_proposals_at_min_score_0_3(self):
         execs = self.entries(self.service, 'Service', 'ExecStart')
         self.assertEqual(len(execs), 2)
-        self.assertRegex(execs[0], r'^\$\{LINKCOLLECT_PYTHON\} \$\{LINKCOLLECT_REPO_DIR\}/obsidian_export\.py ')
-        self.assertRegex(execs[1], r'^\$\{LINKCOLLECT_PYTHON\} \$\{LINKCOLLECT_REPO_DIR\}/link_proposals\.py ')
+        self.assertRegex(execs[0], r'^/bin/sh -c \'exec "\$LINKCOLLECT_PYTHON" "\$LINKCOLLECT_REPO_DIR/obsidian_export\.py" ')
+        self.assertRegex(execs[1], r'^/bin/sh -c \'exec "\$LINKCOLLECT_PYTHON" "\$LINKCOLLECT_REPO_DIR/link_proposals\.py" ')
         self.assertIn('--min-score 0.3', execs[1])
         for script in ('obsidian_export.py', 'link_proposals.py'):
             self.assertTrue((REPO / script).is_file(), script)
@@ -62,7 +62,7 @@ class UnitFiles(unittest.TestCase):
                 self.assertNotIn(word, text)
 
     def test_only_documented_environment_variables_are_referenced(self):
-        used = set(re.findall(r'\$\{(LINKCOLLECT_[A-Z_]+)\}', self.service_text))
+        used = set(re.findall(r'\$\{?(LINKCOLLECT_[A-Z_]+)\}?', self.service_text))
         self.assertEqual(used, ENV_VARS)
 
     def test_timer_is_daily_persistent_and_targets_the_service(self):
