@@ -15,7 +15,7 @@ import json
 import math
 import re
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import obsidian_export as oe
@@ -30,7 +30,8 @@ STATUS_PENDING = 'pending'
 STATUS_APPROVED = 'approved'
 STATUS_REJECTED = 'rejected'
 STATUS_APPLIED = 'applied'
-SETTLED_STATUSES = (STATUS_REJECTED, STATUS_APPLIED)
+# A proposal the user touched (even deleted its file) must never come back as pending.
+NON_PENDING_STATUSES = (STATUS_APPROVED, STATUS_REJECTED, STATUS_APPLIED)
 
 TAG_BONUS = 0.2
 DEFAULT_MIN_SCORE = 0.2
@@ -84,19 +85,64 @@ def proposal_id_for(a, b):
     return hashlib.sha256(json.dumps([lo, hi], ensure_ascii=False).encode('utf-8')).hexdigest()[:16]
 
 
+def _cosine_table(notes):
+    """Dot products for every pair of notes that share a term, computed once per pair via the postings.
+
+    cosine(u, v) sums over the shorter vector's terms in that vector's order. table[x][y] therefore
+    holds the sum in x's term order and is kept only when y is at least as long as x; the other
+    direction lives in table[y][x]. Reproducing cosine() this way keeps the floats bit-identical.
+    """
+    postings = {}
+    for nid, note in notes.items():
+        for term in note['vec']:
+            postings.setdefault(term, []).append(nid)
+    vecs = {nid: note['vec'] for nid, note in notes.items()}
+    table = {}
+    for x, vec_x in vecs.items():
+        acc = defaultdict(float)
+        for term, weight in vec_x.items():
+            for y in postings[term]:
+                if y != x:
+                    acc[y] += weight * vecs[y][term]
+        table[x] = {y: value for y, value in acc.items() if len(vecs[y]) >= len(vec_x)}
+    return table
+
+
 def score_pairs(notes, min_score, top_k):
-    """Return {(a, b): (score, shared_tags)} for each note's top-k neighbours above min_score."""
-    ids = sorted(notes)
+    """Return {(a, b): (score, shared_tags)} for each note's top-k neighbours above min_score.
+
+    Candidates are notes sharing a TF-IDF term or a tag with `a` (all others score 0 and are dropped),
+    found through inverted postings; the output is identical to the all-pairs scan.
+    shortcut: dense shared terms make candidate sets approach n per note, so cost goes toward n^2;
+    upgrade to prefix filtering or top-k pruning if the vault grows past a few thousand notes.
+    """
+    table = _cosine_table(notes)
+    reverse = {}
+    for x, partners in table.items():
+        for y in partners:
+            reverse.setdefault(y, []).append(x)
+    tag_postings = {}
+    for nid, note in notes.items():
+        for tag in note['tags']:
+            tag_postings.setdefault(tag, []).append(nid)
     pairs = {}
-    for a in ids:
+    for a in sorted(notes):
+        candidates = set(table[a]) | set(reverse.get(a, []))
+        for tag in notes[a]['tags']:
+            candidates.update(tag_postings[tag])
         ranked = []
-        for b in ids:
+        tags_a = notes[a]['tags']
+        row = table[a]
+        for b in candidates:
             if b == a:
                 continue
-            shared = notes[a]['tags'] & notes[b]['tags']
-            union = notes[a]['tags'] | notes[b]['tags']
-            jaccard = len(shared) / len(union) if union else 0.0
-            score = round(min(1.0, cosine(notes[a]['vec'], notes[b]['vec']) + TAG_BONUS * jaccard), 4)
+            tags_b = notes[b]['tags']
+            shared = tags_a & tags_b if tags_a and tags_b else set()
+            union = len(tags_a) + len(tags_b) - len(shared)
+            jaccard = len(shared) / union if union else 0.0
+            # cosine(a, b) as cosine() returns it: the entry from the shorter side, 0 when no term is shared
+            cos = row[b] if b in row else table[b].get(a, 0)
+            score = round(min(1.0, cos + TAG_BONUS * jaccard), 4)
             if score > 0 and score >= min_score:
                 ranked.append((-score, b, sorted(shared)))
         ranked.sort(key=lambda item: (item[0], item[1]))
@@ -279,7 +325,7 @@ def run_propose(vault, min_score, top_k, dry_run):
         if pid in md:
             rec = dict(cand, status=md[pid][1].get('status') or STATUS_PENDING)
             counts['kept'] += 1
-        elif prior.get(pid, {}).get('status') in SETTLED_STATUSES:
+        elif prior.get(pid, {}).get('status') in NON_PENDING_STATUSES:
             counts['skipped_settled'] += 1
             continue
         else:
@@ -288,7 +334,7 @@ def run_propose(vault, min_score, top_k, dry_run):
         final[pid] = rec
         to_write.add(pid)
     for pid, rec in prior.items():
-        if pid not in final and pid not in md and rec.get('status') in SETTLED_STATUSES:
+        if pid not in final and pid not in md and rec.get('status') in NON_PENDING_STATUSES:
             final[pid] = rec
     for pid, (_, fm) in md.items():
         final.setdefault(pid, fm)
@@ -375,12 +421,18 @@ def run_apply(vault, dry_run):
             write_if_changed(path, render_proposal(rec), pdir)
         counts['applied'] += 1
     if not dry_run and counts['applied']:
-        md, prior = read_proposals(base)
-        final = {pid: fm for pid, (_, fm) in md.items()}
-        for pid, rec in prior.items():
-            final.setdefault(pid, rec)
-        write_if_changed(base / PROPOSALS_REL / PROPOSALS_INDEX, render_index(final), base / PROPOSALS_REL)
+        refresh_index(base)
     return counts
+
+
+def refresh_index(base):
+    """Rewrite proposals.jsonl from the proposal files; rows without a file keep their last status."""
+    md, prior = read_proposals(base)
+    final = {pid: fm for pid, (_, fm) in md.items()}
+    for pid, rec in prior.items():
+        final.setdefault(pid, rec)
+    pdir = base / PROPOSALS_REL
+    write_if_changed(pdir / PROPOSALS_INDEX, render_index(final), pdir)
 
 
 def format_counts(counts, dry_run, apply_mode):
