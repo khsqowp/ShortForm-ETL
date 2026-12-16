@@ -233,6 +233,16 @@ class TestLiveSplit(SplitBase):
             sd.main(['--vault', str(self.vault), '--live', '--accept', BIG])
 
 
+class TestNames(unittest.TestCase):
+    def test_slug_names_with_plus_and_hangul_are_accepted(self):
+        sd.check_stem('파스타-맛집-0-추천-+-파스타-맛집-1-추천')
+
+    def test_path_like_or_hidden_names_are_refused(self):
+        for bad in ('', '.hidden', '../x', 'a/b', 'a\b', 'x' * 200):
+            with self.assertRaises(ValueError, msg=bad):
+                sd.check_stem(bad)
+
+
 class TestParsing(unittest.TestCase):
     def test_well_formed_reply_splits_into_ordered_parts(self):
         parts, reason = sd.parse_parts('=== PART 1 ===\na\n=== PART 2 ===\nb https://e.com/x', ['https://e.com/x'])

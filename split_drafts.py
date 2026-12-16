@@ -35,7 +35,7 @@ MAX_PARTS = 4
 SPLIT_MAX_TOKENS = 3000
 SPLIT_INPUT_MAX_CHARS = 30000  # longer parents are not split: the model would not see all of them
 PART_RE = re.compile(r'^=== PART (\d+) ===[ \t]*$', re.M)
-STEM_RE = re.compile(r'^[0-9A-Za-z가-힣][0-9A-Za-z가-힣._-]{0,119}$')
+STEM_RE = re.compile(r'^[^.\x00-\x1f/\\:*?"<>|][^\x00-\x1f/\\:*?"<>|]{0,119}$')
 PART_AI_BEGIN = '<!-- split-draft:ai begin part-{} -->'
 PART_AI_END = '<!-- split-draft:ai end part-{} -->'
 PART_AI_HEADER = '## AI 분할 본문 (자동 생성, 원문 아님)'
