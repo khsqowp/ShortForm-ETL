@@ -205,6 +205,7 @@ def run_accept(vault, pid):
     with open(str(target), 'x', encoding='utf-8', newline='\n') as handle:  # 'x' refuses to overwrite
         handle.write(text)
     oe.atomic_write_text(str(path), set_status(text, DRAFT_APPLIED), base / DRAFTS_REL)
+    lp.refresh_index(base)  # record the source proposal's approval even if its file is later deleted
     return target.relative_to(base).as_posix()
 
 
