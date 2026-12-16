@@ -48,6 +48,14 @@
 
 ## 세션 기록 (최신이 위)
 
+### 2026-12-16 — Claude Code (Haiku 5.5): 지식 균형 (묶음 · 병합 · 분할 · 크기 정책)
+- 브랜치 `khsqowp/knowledge-balance`(origin/main `c7a52af` 기준). 푸시·서버 접속·실 AI 호출 없음. 테스트는 모두 가짜 제공자.
+- 변경 파일: `knowledge_size.py`(크기 정책: 본문 800~2500자, 원본 출처 섹션 제외, under/within/over 집계, 읽기 전용), `link_clusters.py`(TF-IDF 후보를 크기 상한 4로 greedy 묶음, 3개 이상만 `curated/_inbox/clusters/`에 기록, 상태 비퇴행), `merge_drafts.py`(승인된 묶음도 병합 초안, `--target-min-chars/--target-max-chars` 프롬프트 안내, 묶음 채택 시 `applied`, 호출·원장 함수는 `attempt_call`로 공개), `split_drafts.py`(창 상한 초과 노트를 2~4 파트로 분할 초안, 원본 출처 URL 누락 응답 거부, 채택은 전 파트 `approved` 필요, 덮어쓰기 금지, 원본은 `curated/_archive/`로 이동), `vault_pipeline.py`(status/plan, 읽기 전용), README 워크플로 절, 테스트 6개 파일.
+- 설계 결정: 분할 호출은 `merge_drafts`의 `SpendLedger`·`attempt_call`·`_live_provider`를 그대로 쓴다. 일일 초안 상한과 비용 상한이 병합과 분할에서 합산된다. 묶음 식별자는 `sha256(['cluster'] + 정렬된 멤버)`라 제안 ID와 섞이지 않는다.
+- 검증: `python3 -m unittest discover -s tests` 302개 통과(python3 3.15.3), `/usr/bin/python3` 3.9.6 동일 302개 통과. 변경 Python 전부 `ast.parse(feature_version=(3,9))` 통과, `bash -n scripts/sync_vault.sh` 통과, `git diff --check` 결과는 커밋 직전 확인. 3000 노트 묶음 성능 테스트 포함(약 9초 이내).
+- 미확인·주의: 비용 추정(`ai_notes` 상수)은 실제 요율로 검증하지 않음. 2500자 노트 분할은 기본 `--max-cost` 0.05로 부족할 수 있다(README에 기록). 실제 제공자 응답 길이·파트 크기는 mock으로만 확인. 파트 크기가 창을 벗어나도 쓰기는 하며(경고 없음), 다음 `knowledge_size.py` 실행에서 보인다. `split_drafts.py --accept`의 하드 링크 방식은 하드 링크를 지원하지 않는 파일시스템에서 실패한다(macOS·Linux 확인 전). 묶음 병합 초안의 `status: approved`가 `merged/`로 그대로 복사되는 점은 기존 병합과 같다.
+- 후속: 서버 반영·실데이터 검토는 사용자 승인 후. T13(아래 TASKS) 참고.
+
 ### 2026-12-16 — Claude Code (Haiku 5.5): 볼트 하드닝 (일일 상한·상태 보존·스케일·타이머·rsync)
 - 브랜치 `khsqowp/vault-hardening`(origin/main `8279cf6` 기준). 커밋: claim `e69e1b3`, `8ee3471`(perf: 쌍 점수 인덱스화 + 상태 보존), `d2a6bd3`(fix: accept가 제안 인덱스에 승인 기록), `25d53a1`(feat: 일일 비용·초안 상한, 호출 전 예약, max_tokens 클램프), `89e161f`(feat: systemd 타이머 준비), `b1f5a99`(fix: sync_vault rsync 건수 통일). 푸시·서버 반영·타이머 설치 안 함.
 - 변경: `merge_drafts.py`(SpendLedger, plan_call, `--daily-max-cost` 0.10, `--daily-max-drafts` 10), `link_proposals.py`(`score_pairs` 역색인 + 동일 부동소수 합산 순서, `refresh_index`, `NON_PENDING_STATUSES`), `scripts/sync_vault.sh`(`-rlti` 기반 건수, `SYNC_RSYNC_BIN`), `scripts/systemd/linkcollect-vault.{service,timer}`, 테스트 `tests/test_merge_spend.py`·`test_status_interplay.py`·`test_link_scale.py`·`test_systemd_units.py`, 기존 `test_merge_drafts.py`·`test_sync_vault.py` 갱신, `README.md`.
