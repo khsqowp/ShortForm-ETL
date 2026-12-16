@@ -74,9 +74,10 @@ class MergeDraftsBase(unittest.TestCase):
     def draft_files(self):
         return sorted(p.name for p in self.drafts.glob('*.md')) if self.drafts.is_dir() else []
 
-    def run_live(self, api, max_drafts=3, max_cost=0.05):
+    def run_live(self, api, max_drafts=3, max_cost=0.05, daily_max_cost=1.0, daily_max_drafts=10, today='2026-12-16'):
         return md.run_generate(str(self.vault), True, max_drafts, max_cost, api_json_fn=api, config={},
-                               created='2026-12-16T00:00:00')
+                               created='2026-12-16T00:00:00', daily_max_cost=daily_max_cost,
+                               daily_max_drafts=daily_max_drafts, today=today)
 
 
 class TestDryRunAndSelection(MergeDraftsBase):
@@ -160,13 +161,23 @@ class TestLiveGeneration(MergeDraftsBase):
         self.assertEqual(counts['stop'], 'max_cost')
         self.assertEqual(len(self.draft_files()), 1)
 
-    def test_observed_cost_raises_reserve_so_spend_never_passes_cap(self):
+    def test_overshoot_after_first_real_call_stops_run_and_keeps_the_draft(self):
         set_proposal_status(self.vault, ASYNC_A, ASYNC_B, 'approved')
-        api = FakeApi(cost=0.03)  # above the fixed reserve, so the second call must be refused
-        counts, _ = self.run_live(api, max_drafts=5, max_cost=0.05)
+        api = FakeApi(cost=0.045)  # above the reservation (about 0.038 for a 2000-token completion)
+        counts, lines = self.run_live(api, max_drafts=5, max_cost=0.2)
+        self.assertEqual(api.calls, 1)
+        self.assertEqual(counts['stop'], 'overshoot')
+        self.assertEqual(counts['drafted'], 1)
+        self.assertAlmostEqual(counts['spent_usd'], 0.045)
+        self.assertTrue(any(line.startswith('overshoot for') for line in lines))
+
+    def test_max_cost_stops_before_a_call_that_would_exceed_cap(self):
+        set_proposal_status(self.vault, ASYNC_A, ASYNC_B, 'approved')
+        api = FakeApi(cost=0.02)
+        counts, _ = self.run_live(api, max_drafts=5, max_cost=0.03)
         self.assertEqual(api.calls, 1)
         self.assertEqual(counts['stop'], 'max_cost')
-        self.assertLessEqual(counts['spent_usd'], 0.05)
+        self.assertEqual(len(self.draft_files()), 1)
 
     def test_zero_cost_cap_makes_no_call(self):
         api = FakeApi()
@@ -176,21 +187,21 @@ class TestLiveGeneration(MergeDraftsBase):
 
     def test_persistent_failure_retries_once_and_writes_nothing(self):
         api = FakeApi(fail_times=99)
-        counts, _ = self.run_live(api)
+        counts, _ = self.run_live(api, max_cost=0.2)
         self.assertEqual(api.calls, md.MAX_ATTEMPTS)
         self.assertEqual((counts['failed'], counts['drafted']), (1, 0))
         self.assertEqual(self.draft_files(), [])
 
     def test_truncated_reply_counts_as_failure_and_writes_nothing(self):
         api = FakeApi(finish_reason='length')
-        counts, _ = self.run_live(api)
+        counts, _ = self.run_live(api, max_cost=0.2)
         self.assertEqual(api.calls, md.MAX_ATTEMPTS)
         self.assertEqual(self.draft_files(), [])
         self.assertEqual(counts['failed'], 1)
 
     def test_single_failure_then_success_within_one_retry(self):
         api = FakeApi(fail_times=1)
-        counts, _ = self.run_live(api)
+        counts, _ = self.run_live(api, max_cost=0.2)
         self.assertEqual((api.calls, counts['drafted']), (2, 1))
         self.assertEqual(self.draft_files(), [self.pasta_id + '.md'])
 
@@ -205,7 +216,8 @@ class TestLiveGeneration(MergeDraftsBase):
         self.run_live(FakeApi())
         after = snapshot(self.vault)
         added = set(after) - set(before)
-        self.assertEqual(added, {'LinkCollect/curated/_inbox/merge_drafts/' + self.pasta_id + '.md'})
+        self.assertEqual(added, {'LinkCollect/curated/_inbox/merge_drafts/' + self.pasta_id + '.md',
+                                 '.linkcollect/merge_spend.json', '.linkcollect/.merge_spend.lock'})
         self.assertEqual({k for k in before if before[k] != after.get(k)}, set())
 
     def test_main_live_uses_provider_seam_and_reports_counts(self):
