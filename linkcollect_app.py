@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import linkcollect_pipeline as pipeline
+import vault_api
 from address_precision import address_precision
 
 ROOT = Path(__file__).resolve().parent
@@ -531,6 +532,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.request_is_authorized():
             return self.json(403, {'error': 'forbidden host or origin'})
         path = urllib.parse.urlsplit(self.path).path
+        if path.startswith(vault_api.API_PREFIX):
+            return self.json(*vault_api.handle(path, os.environ.get(vault_api.VAULT_ENV) or load_env().get(vault_api.VAULT_ENV, '')))
         if path == '/':
             map_client_id = naver_map_client_id()
             map_script = ('<script src="https://oapi.map.naver.com/openapi/v3/maps.js?ncpKeyId=' + urllib.parse.quote(map_client_id, safe='') + '"></script>' if map_client_id else '')
@@ -559,6 +562,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.request_is_authorized():
             return self.json(403, {'error': 'forbidden host or origin'})
         path = urllib.parse.urlsplit(self.path).path
+        if path.startswith(vault_api.API_PREFIX):
+            return self.json(405, {'error': 'method not allowed'})
         length = self.content_length()
         if length is None:
             return self.json(400, {'error': 'invalid Content-Length'})
@@ -719,6 +724,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(500, {'error': '파일을 저장하지 못했습니다'})
             return self.json(201, {'id': job_id, 'status': 'received'})
         return self.json(404, {'error': 'not found'})
+
+    def other_method(self):
+        # PUT/DELETE/PATCH/HEAD/OPTIONS: vault paths get 405 after the same auth as GET; the rest keep the 501 default.
+        if not urllib.parse.urlsplit(self.path).path.startswith(vault_api.API_PREFIX):
+            return self.send_error(501, 'Unsupported method (%r)' % self.command)
+        if not self.request_is_authorized():
+            return self.json(403, {'error': 'forbidden host or origin'})
+        return self.json(405, {'error': 'method not allowed'})
+    do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = other_method
 
 
 def main():
