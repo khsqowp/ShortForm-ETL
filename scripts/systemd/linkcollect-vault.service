@@ -10,6 +10,6 @@ Nice=10
 NoNewPrivileges=yes
 PrivateTmp=yes
 # 1) Read-only export of the archive DB (sqlite mode=ro) into the vault.
-ExecStart=${LINKCOLLECT_PYTHON} ${LINKCOLLECT_REPO_DIR}/obsidian_export.py --db ${LINKCOLLECT_DB_PATH} --vault ${LINKCOLLECT_VAULT_DIR}
+ExecStart=/bin/sh -c 'exec "$LINKCOLLECT_PYTHON" "$LINKCOLLECT_REPO_DIR/obsidian_export.py" --db "$LINKCOLLECT_DB_PATH" --vault "$LINKCOLLECT_VAULT_DIR"'
 # 2) Propose links only: no network, no AI calls. Approval and merge drafts stay manual.
-ExecStart=${LINKCOLLECT_PYTHON} ${LINKCOLLECT_REPO_DIR}/link_proposals.py --vault ${LINKCOLLECT_VAULT_DIR} --min-score 0.3
+ExecStart=/bin/sh -c 'exec "$LINKCOLLECT_PYTHON" "$LINKCOLLECT_REPO_DIR/link_proposals.py" --vault "$LINKCOLLECT_VAULT_DIR" --min-score 0.3'
