@@ -147,12 +147,27 @@ python3 link_proposals.py --vault /path/to/vault --apply [--dry-run]
 
 1. **내보내기** (서버 DB → 볼트 `generated/`): `python3 obsidian_export.py --db <sqlite> --vault <vault>`
 2. **제안** (링크 쌍 제안): `python3 link_proposals.py --vault <vault>`
+2b. **묶음** (주제별 3~4개 묶음, AI·비용 없음): `python3 link_clusters.py --vault <vault>` (아래 "지식 균형" 절)
 3. **승인** (Obsidian에서 제안 노트 status 를 `approved` 로 변경)
 4. **병합 초안** (AI 호출, 기본은 dry-run): `python3 merge_drafts.py --vault <vault>` 로 대상을 확인한 뒤, `--live` 를 붙여 실행합니다. 상한은 실행 단위 `--max-drafts`(기본 3)·`--max-cost`(기본 0.05 USD)와, 하루(UTC) 단위 `--daily-max-cost`(기본 0.10 USD)·`--daily-max-drafts`(기본 10)입니다. 하루 누적은 `<vault>/.linkcollect/merge_spend.json`에 기록되며 실행이 여러 번이어도 합산됩니다(이 파일은 `LinkCollect/` 밖에 있어 동기화로 덮어쓰이지 않습니다). 호출 전에 최악의 비용을 예약하고, 응답이 오면 실제 비용으로 바꿉니다. 실패한 호출의 예약은 그대로 남습니다. `max_tokens`는 남은 예산을 넘지 않도록 줄어듭니다. 재시도는 호출당 1회입니다. 결과는 `curated/_inbox/merge_drafts/<id>.md`(status `pending_review`)에만 생깁니다. 원장 파일이 손상되면 실행을 거부하고 0원으로 되돌리지 않습니다.
 5. **채택**: 초안을 검토한 뒤 status 를 `approved` 로 바꾸고 `python3 merge_drafts.py --vault <vault> --accept <id>` 를 실행하면 `curated/merged/<slug>.md`로 복사되고 초안은 `applied` 가 됩니다. 같은 이름의 파일은 덮어쓰지 않고 거부합니다.
 6. **동기화** (Mac ↔ 서버): `scripts/sync_vault.sh [--dry-run] <vault>`. `generated/`와 `.linkcollect/`는 서버가 정본이라 `--delete`로 내려받고, `curated/`는 양방향(`rsync -u`, 새 파일 우선, `--delete` 없음)입니다. ssh 별칭 `oracleserver`를 씁니다. rsync는 Homebrew 3.x와 macOS 기본 openrsync 둘 다 동작하며, 실행 시 어느 쪽인지 출력합니다. 건수는 `-i` 출력(전송 `>f`/`<f`, 삭제 `*deleting`)에서 세므로 두 빌드의 출력 차이에 영향을 받지 않습니다. 다른 바이너리를 쓰려면 `SYNC_RSYNC_BIN=/opt/homebrew/bin/rsync`처럼 지정합니다. 볼트는 개발 코드 디렉터리(`~/CODE` 등) 아래나 이 저장소 안에는 둘 수 없습니다.
 
 `merge_drafts.py`의 AI 호출은 `ai_notes.py`의 `chat_completion`(OpenAI 호환, `LINKCOLLECT_AI_*` 설정)을 씁니다. 테스트는 모두 가짜 제공자로 실행되며 네트워크를 쓰지 않습니다.
+
+### 지식 균형: 묶음 · 병합 · 분할 (크기 정책 포함)
+
+목표는 `curated/merged/`의 노트 크기를 고르게 맞추는 것입니다. 같은 주제 노트는 묶고, 묶은 노트가 너무 길면 주제별로 나눕니다. 모든 결과는 사본이며 `generated/`, DB, 원본 노트, 기존 `curated/` 노트는 쓰지 않습니다. 사람이 검토하고, AI 호출은 `--live`일 때만 일어납니다.
+
+- **크기 정책** (`knowledge_size.py`): 본문 글자 수(frontmatter와 `## 원본 노트`, `## 원본 출처 URL`, `## 관련 파트`, `### 출처` 블록 제외)를 잽니다. 기본 창은 `TARGET_MIN_CHARS=800` ~ `TARGET_MAX_CHARS=2500`이며, 800 미만은 under, 2500 초과는 over입니다. 읽기 전용으로 집계합니다: `python3 knowledge_size.py --vault <vault> [--target-min-chars N --target-max-chars N] [--list]`. 병합 초안 프롬프트에도 같은 창을 넣어 초안이 창 안을 목표로 쓰게 합니다(`merge_drafts.py --target-min-chars/--target-max-chars`).
+- **묶음** (`link_clusters.py`): 링크 쌍 제안과 같은 TF-IDF 후보를 쓰고, 점수 높은 순으로 합치되 묶음 크기는 `--max-group`(기본 4)을 넘지 않습니다. 3개 이상(`--min-size`, 기본 3)인 묶음만 `curated/_inbox/clusters/<cluster_id>.md`와 `clusters.jsonl`에 씁니다. 상태는 `pending` → `approved` / `rejected` → 채택 후 `applied`이며, 정해진 상태는 다시 `pending`으로 돌아가지 않습니다. 같은 입력이면 같은 결과입니다.
+- **묶음 병합**: `approved` 묶음도 `merge_drafts.py --live`로 초안을 만들고(`curated/_inbox/merge_drafts/<cluster_id>.md`), `--accept <cluster_id>`로 채택합니다. 채택되면 묶음은 `applied`가 됩니다. 출처 URL과 원본 위키링크는 결정적으로 모두 들어가고, AI 본문은 표시 블록 안에 들어갑니다.
+- **분할** (`split_drafts.py`): `curated/merged/`에서 창의 상한(2500자)을 넘는 노트를 찾아 2~4개 파트로 나누는 초안을 만듭니다(`curated/_inbox/split_drafts/<노트 이름>/part-N.md`, status `pending_review`). 각 파트는 형제 파트와 원본 노트로 연결되고, 원본의 모든 출처 URL을 담습니다. 응답이 출처 URL을 하나라도 빠뜨리거나 파트 구조가 잘못되면 거부하고 아무것도 쓰지 않습니다. 실행은 `python3 split_drafts.py --vault <vault>`(dry-run)이고, `--live`를 붙여야 호출합니다. 상한과 원장은 `merge_drafts.py`와 같습니다(같은 `merge_spend.json`, 같은 하루 상한). 채택은 모든 파트가 `approved`여야 하며 `python3 split_drafts.py --vault <vault> --accept <노트 이름>`로 합니다. 파트는 `curated/merged/<이름>-part-N.md`로 복사되고(기존 파일은 덮어쓰지 않습니다), 원본은 `curated/_archive/<이름>.md`로 옮겨집니다. 삭제는 하지 않습니다.
+- **현황**: `python3 vault_pipeline.py status --vault <vault>`는 단계별 개수를, `plan`은 거기에 다음 할 일(명령 또는 검토할 폴더)을 더해 보여 줍니다. 아무것도 쓰지 않습니다.
+
+권장 순서: `obsidian_export.py` → `link_proposals.py` → `link_clusters.py` → (검토) → `merge_drafts.py` (dry-run, `--live`, 채택) → `knowledge_size.py` → `split_drafts.py` (dry-run, `--live`, 채택) → `vault_pipeline.py plan`으로 확인.
+
+비용 주의: 비용 추정은 `ai_notes`의 추정 상수이며 실제 요율로 검증하지 않았습니다. 2500자 노트를 나누는 호출은 기본 `--max-cost` 0.05로 부족할 수 있습니다. 그때는 상한을 올리고 dry-run 결과를 먼저 보세요.
 
 ## Obsidian 볼트 자동 실행 (systemd user timer, 준비만 · 설치하지 않음)
 
