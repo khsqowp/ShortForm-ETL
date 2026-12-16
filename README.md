@@ -137,7 +137,7 @@ python3 link_proposals.py --vault /path/to/vault --apply [--dry-run]
 ```
 
 - 쓰기는 `LinkCollect/curated/_inbox/proposals/`와 `LinkCollect/curated/connections/`에만 합니다. `generated/`와 다른 `curated/` 파일은 건드리지 않습니다.
-- status 는 `pending` → `approved`(적용 대상) / `rejected`(다시 제안하지 않음) → `applied`(자동 변경). 재실행해도 기존 제안의 status 는 유지되며, 거절·적용된 제안은 md 를 지워도 다시 만들어지지 않습니다.
+- status 는 `pending` → `approved`(적용 대상) / `rejected`(다시 제안하지 않음) → `applied`(자동 변경). 재실행해도 기존 제안의 status 는 유지되며, 승인·거절·적용된 제안은 md 를 지워도 `pending`으로 다시 만들어지지 않습니다(인덱스 `proposals.jsonl`에 상태가 남습니다).
 - `--apply`는 기존 연결 노트의 본문을 덮어쓰지 않고, AI 제안 섹션(`<!-- link-proposals:begin ... -->`)만 덧붙입니다.
 - `generated/index.jsonl`이 없으면 실행을 거부합니다. 투자 카테고리 노트는 제외합니다.
 
