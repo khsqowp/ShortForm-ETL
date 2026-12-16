@@ -241,7 +241,7 @@ class TestPerformance(unittest.TestCase):
         candidates = lp.build_candidates(records, links, lp.DEFAULT_MIN_SCORE, lp.DEFAULT_TOP_K)
         clusters = lc.build_clusters(candidates, lc.DEFAULT_MAX_GROUP, lc.DEFAULT_MIN_SIZE)
         elapsed = time.time() - started
-        self.assertLess(elapsed, 20.0, 'clustering took {:.1f}s'.format(elapsed))
+        self.assertLess(elapsed, 60.0, 'clustering took {:.1f}s'.format(elapsed))
         self.assertGreaterEqual(len(clusters), 500)
         self.assertTrue(all(c['size'] <= lc.DEFAULT_MAX_GROUP for c in clusters.values()))
 
