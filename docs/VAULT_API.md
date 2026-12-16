@@ -96,6 +96,43 @@ over-window notes -> `split_drafts.py --live` -> review -> `--accept`.
 - Optional daily timer (not installed): `scripts/systemd/linkcollect-vault.{service,timer}` runs
   export + link_proposals only; it can never call the AI.
 
+## HTTP read endpoints (linkcollect_app.py, read-only)
+
+Served by the existing web server on the same port and with the same auth as `/api/*`
+(`Authorization: Bearer <LINKCOLLECT_API_TOKEN>` or the local host/origin check; otherwise `403`).
+Logic lives in `vault_api.py` (pure functions). Only `GET` is served. Any other method on
+`/api/vault/*` returns `405`. Nothing is written.
+
+Vault root: env `LINKCOLLECT_VAULT_DIR` (or the same key in the `.env` file), default
+`/home/opc/My_Archive/linkcollect-vault`. Files are read from `<root>/LinkCollect/` only.
+Resolved paths must stay inside that folder, so symlinks that escape it are not followed.
+
+| Endpoint | Returns |
+|---|---|
+| `GET /api/vault/notes` | Array of `generated/index.jsonl` rows as-is (malformed lines skipped, investment rows dropped). |
+| `GET /api/vault/notes/{id}` | `{frontmatter, body}` of `generated/links/{id}.md`. `{id}` must match `^[0-9a-f]{6,64}$`. |
+| `GET /api/vault/clusters` | `curated/_inbox/clusters/clusters.jsonl` rows, with `titles` taken from the index title of each member. |
+| `GET /api/vault/proposals` | `curated/_inbox/proposals/proposals.jsonl` rows as-is. |
+| `GET /api/vault/merged` | `[{name, frontmatter, body}]` for regular `curated/merged/*.md` files. `name` is the file name with `.md`. Capped at 500. `[]` when empty or missing. |
+| `GET /api/vault/graph` | `{nodes: [{id, title, kind}], edges: [{source, target}]}` from `[[wikilinks]]`. |
+
+Status codes: `400` bad note id, `404` missing note or unknown route, `405` other method,
+`413` a vault file over 2MB (the index and the note itself), `500` read failure (JSON error, no
+stack trace), `503` vault root missing or not a directory (JSON error).
+
+Rules:
+
+- **Investment:** a row or note whose category is investment (`investment` or `투자` in the category, same check as export) is never served.
+  Clusters and proposals are served only when every member id is in the index and is not investment.
+  Unknown ids are refused, so there is no id-only fallback for hidden notes.
+- **Titles:** cluster `titles` come from the index title. If that is empty, the stored cluster title is used.
+  The id is used only when both are empty.
+- **Graph:** node ids are `<id>` for `generated/links`, `merged/<stem>` for `curated/merged`, and
+  `connections/<stem>` for `curated/connections`. `[[links/<id>|alias]]` resolves to `<id>`.
+  Unknown targets (for example `[[hubs/...]]`) and self-links are skipped. Nodes sort by id, edges by (source, target).
+- **Limits:** each file read is capped at 2MB. An oversized `index.jsonl` returns `413`. An oversized
+  merged note is skipped in lists and graph.
+
 ## Not verified
 
 Obsidian rendering of wikilinks/graph; split `--accept` hard-link behaviour off macOS; split
