@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""AI merge drafts for approved link proposals, and accepting edited drafts into curated/merged/.
+"""AI merge drafts for approved link proposals and approved topic clusters (3+ notes), and accepting
+edited drafts into curated/merged/.
 
-Generation reads <vault>/LinkCollect/curated/_inbox/proposals/*.md whose status is `approved` and
-that have no draft yet, asks the AI provider once (ai_notes.chat_completion, retried at most once),
-and writes only <vault>/LinkCollect/curated/_inbox/merge_drafts/<proposal_id>.md with status
-pending_review. Nothing calls the provider unless --live is given. --accept copies a draft whose
+Generation reads <vault>/LinkCollect/curated/_inbox/proposals/*.md and clusters/*.md whose status is
+`approved` and that have no draft yet, asks the AI provider once (ai_notes.chat_completion, retried at
+most once), and writes only <vault>/LinkCollect/curated/_inbox/merge_drafts/<id>.md with status
+pending_review. The prompt asks for a body inside the size window (knowledge_size; --target-min-chars and
+--target-max-chars). Nothing calls the provider unless --live is given. --accept copies a draft whose
 status the user changed to `approved` into curated/merged/<slug>.md (never overwriting) and marks
-the draft `applied`. generated/ and existing curated notes are never written.
+the draft `applied` (and the cluster, if the draft came from one). generated/ and existing curated notes
+are never written.
 
 Spend: every live call reserves a worst-case cost before it is made (plan_call) against the per-run
 --max-cost and the per-UTC-day --daily-max-cost recorded in <vault>/.linkcollect/merge_spend.json,
