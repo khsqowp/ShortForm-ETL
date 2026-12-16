@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily LinkCollect vault export and link proposals
+
+[Timer]
+# Server local time. Runs after the 04:12 backup timer (see .agents/INFRA.md).
+OnCalendar=*-*-* 05:30:00
+Persistent=true
+Unit=linkcollect-vault.service
+
+[Install]
+WantedBy=timers.target

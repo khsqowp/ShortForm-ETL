@@ -148,11 +148,38 @@ python3 link_proposals.py --vault /path/to/vault --apply [--dry-run]
 1. **내보내기** (서버 DB → 볼트 `generated/`): `python3 obsidian_export.py --db <sqlite> --vault <vault>`
 2. **제안** (링크 쌍 제안): `python3 link_proposals.py --vault <vault>`
 3. **승인** (Obsidian에서 제안 노트 status 를 `approved` 로 변경)
-4. **병합 초안** (AI 호출, 기본은 dry-run): `python3 merge_drafts.py --vault <vault>` 로 대상을 확인한 뒤, `--live` 를 붙여 실행합니다. 상한은 `--max-drafts`(기본 3), `--max-cost`(기본 0.05 USD)이며 재시도는 호출당 1회입니다. 결과는 `curated/_inbox/merge_drafts/<id>.md`(status `pending_review`)에만 생깁니다.
+4. **병합 초안** (AI 호출, 기본은 dry-run): `python3 merge_drafts.py --vault <vault>` 로 대상을 확인한 뒤, `--live` 를 붙여 실행합니다. 상한은 실행 단위 `--max-drafts`(기본 3)·`--max-cost`(기본 0.05 USD)와, 하루(UTC) 단위 `--daily-max-cost`(기본 0.10 USD)·`--daily-max-drafts`(기본 10)입니다. 하루 누적은 `<vault>/.linkcollect/merge_spend.json`에 기록되며 실행이 여러 번이어도 합산됩니다(이 파일은 `LinkCollect/` 밖에 있어 동기화로 덮어쓰이지 않습니다). 호출 전에 최악의 비용을 예약하고, 응답이 오면 실제 비용으로 바꿉니다. 실패한 호출의 예약은 그대로 남습니다. `max_tokens`는 남은 예산을 넘지 않도록 줄어듭니다. 재시도는 호출당 1회입니다. 결과는 `curated/_inbox/merge_drafts/<id>.md`(status `pending_review`)에만 생깁니다. 원장 파일이 손상되면 실행을 거부하고 0원으로 되돌리지 않습니다.
 5. **채택**: 초안을 검토한 뒤 status 를 `approved` 로 바꾸고 `python3 merge_drafts.py --vault <vault> --accept <id>` 를 실행하면 `curated/merged/<slug>.md`로 복사되고 초안은 `applied` 가 됩니다. 같은 이름의 파일은 덮어쓰지 않고 거부합니다.
 6. **동기화** (Mac ↔ 서버): `scripts/sync_vault.sh [--dry-run] <vault>`. `generated/`와 `.linkcollect/`는 서버가 정본이라 `--delete`로 내려받고, `curated/`는 양방향(`rsync -u`, 새 파일 우선, `--delete` 없음)입니다. ssh 별칭 `oracleserver`를 씁니다. 볼트는 개발 코드 디렉터리(`~/CODE` 등) 아래나 이 저장소 안에는 둘 수 없습니다.
 
 `merge_drafts.py`의 AI 호출은 `ai_notes.py`의 `chat_completion`(OpenAI 호환, `LINKCOLLECT_AI_*` 설정)을 씁니다. 테스트는 모두 가짜 제공자로 실행되며 네트워크를 쓰지 않습니다.
+
+## Obsidian 볼트 자동 실행 (systemd user timer, 준비만 · 설치하지 않음)
+
+`scripts/systemd/linkcollect-vault.service`와 `.timer`는 매일 한 번 **`obsidian_export.py`(읽기 전용 DB) → `link_proposals.py --min-score 0.3`** 만 실행합니다. AI 호출, `merge_drafts.py`, `--apply`는 포함하지 않으며, 유닛 파일에 `--live`가 없다는 것을 `tests/test_systemd_units.py`가 확인합니다. 이 저장소는 파일만 준비해 둔 상태이며, 아래 설치는 서버에서 사람이 직접 해야 합니다.
+
+```bash
+# 서버(Oracle, 사용자 계정)에서. 저장소 위치와 볼트 위치는 예시이니 실제 경로로 바꾼다.
+mkdir -p ~/.config/systemd/user ~/.config/linkcollect
+cp ~/CODE/LinkCollect/scripts/systemd/linkcollect-vault.{service,timer} ~/.config/systemd/user/
+cat > ~/.config/linkcollect/vault.env <<'EOF'
+LINKCOLLECT_PYTHON=/usr/bin/python3
+LINKCOLLECT_REPO_DIR=/home/opc/CODE/LinkCollect
+LINKCOLLECT_DB_PATH=/home/opc/My_Archive/TELEGRAM_KHSQOWP_LinkCollectbot/data/linkcollect.sqlite3
+LINKCOLLECT_VAULT_DIR=/home/opc/My_Archive/linkcollect-vault
+EOF
+chmod 600 ~/.config/linkcollect/vault.env
+systemctl --user daemon-reload
+systemctl --user start linkcollect-vault.service      # 먼저 한 번 수동 실행해 결과 확인
+systemctl --user status linkcollect-vault.service
+systemctl --user enable --now linkcollect-vault.timer # 매일 05:30 (서버 로컬 시간)
+loginctl enable-linger "$USER"                        # 로그아웃 상태에서도 타이머가 돌도록
+```
+
+- `vault.env`에는 경로만 둡니다. 다른 서비스의 비밀값을 여기에 복사하지 않습니다.
+- 확인: `systemctl --user list-timers linkcollect-vault.timer`, 로그는 `journalctl --user -u linkcollect-vault.service`.
+- 해제: `systemctl --user disable --now linkcollect-vault.timer`.
+- 볼트 쓰기 범위: `generated/`와 `curated/_inbox/proposals/`만 씁니다. `curated/connections/`(`--apply`)와 `merge_drafts`는 사람이 직접 실행할 때만 바뀝니다.
 
 ## 주의 (disclaimer)
 
