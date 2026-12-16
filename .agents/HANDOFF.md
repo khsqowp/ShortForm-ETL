@@ -48,6 +48,16 @@
 
 ## 세션 기록 (최신이 위)
 
+### 2026-12-16 — Claude Code (Haiku 5.5): 볼트 읽기 전용 HTTP 엔드포인트
+- 브랜치 `khsqowp/vault-endpoints`(origin/main `b664797` 기준). 푸시·서버 접속·AI 호출·투자 파일 없음.
+- 변경: `vault_api.py`(신규, 순수 함수), `linkcollect_app.py`(GET 라우팅 6줄 수준, POST·기타 메서드 405, 기존 경로 불변), `tests/test_vault_api.py`(신규, 21개), `docs/VAULT_API.md`(HTTP 엔드포인트 절), 이 두 문서.
+- 엔드포인트: `GET /api/vault/notes`, `notes/{id}`, `clusters`(제목은 인덱스 우선, 저장값, 빈 값일 때만 id), `proposals`, `merged`(최대 500, 정규 `.md`만), `graph`. 인증은 기존 `/api/*`와 같다(Bearer 토큰 또는 로컬 호스트·오리진, 실패 시 403).
+- 설정: `LINKCOLLECT_VAULT_DIR`(환경 변수 또는 `.env`), 미설정 시 `/home/opc/My_Archive/linkcollect-vault`. 폴더가 없으면 503 JSON.
+- 안전장치: 경로는 `<root>/LinkCollect` 안으로 제한(심볼릭 링크 탈출 차단). 파일 읽기 2MB 상한(넘는 `index.jsonl`·노트는 413). 투자 카테고리는 모든 엔드포인트에서 제외(내보내기 `--include-investment`로 만든 볼트에서도 확인). 클러스터·제안은 모든 구성원이 인덱스에 있고 투자가 아닐 때만 나온다.
+- 검증: `python3 -m unittest discover -s tests` — python3 3.15 323개, `/usr/bin/python3` 3.9 323개 통과. 변경 Python 3개 `ast.parse(feature_version=(3, 9))` 통과, `git diff --check` 통과.
+- 미실행: 서버 배포·실제 볼트 대상 호출, 실 HTTP 소켓 테스트는 샌드박스에서 막히면 건너뛰도록 되어 있으나 이번 실행에서는 통과(건너뜀 0).
+- 후속·알려진 한계: (1) 인덱스가 2MB를 넘으면 `notes`·`clusters`·`graph`가 413 — 노트 수가 커지면 상한 조정 필요, (2) 그래프는 매 요청마다 모든 노트를 읽는다(약 3000건 규모에서 시간 미측정), (3) 인덱스에 없는 구성원이 있는 클러스터·제안은 숨긴다(동기화 어긋남 시 안 보임), (4) `merged` 2MB 초과 노트는 조용히 건너뛴다.
+
 ### 2026-12-16 — Claude Code (Haiku 5.5): 지식 균형 (묶음 · 병합 · 분할 · 크기 정책)
 - 브랜치 `khsqowp/knowledge-balance`(origin/main `c7a52af` 기준). 푸시·서버 접속·실 AI 호출 없음. 테스트는 모두 가짜 제공자.
 - 변경 파일: `knowledge_size.py`(크기 정책: 본문 800~2500자, 원본 출처 섹션 제외, under/within/over 집계, 읽기 전용), `link_clusters.py`(TF-IDF 후보를 크기 상한 4로 greedy 묶음, 3개 이상만 `curated/_inbox/clusters/`에 기록, 상태 비퇴행), `merge_drafts.py`(승인된 묶음도 병합 초안, `--target-min-chars/--target-max-chars` 프롬프트 안내, 묶음 채택 시 `applied`, 호출·원장 함수는 `attempt_call`로 공개), `split_drafts.py`(창 상한 초과 노트를 2~4 파트로 분할 초안, 원본 출처 URL 누락 응답 거부, 채택은 전 파트 `approved` 필요, 덮어쓰기 금지, 원본은 `curated/_archive/`로 이동), `vault_pipeline.py`(status/plan, 읽기 전용), README 워크플로 절, 테스트 6개 파일.
