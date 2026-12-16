@@ -1,6 +1,6 @@
 # HANDOFF — 다음 세션 인수인계
 
-갱신: 2026-12-02, Claude Code(Sonnet 5.5). 이 파일은 "지금 바로 이어갈 정보"와 세션 기록을 담는다. 세부는 다른 문서로 링크한다.
+갱신: 2026-12-16, Claude Code(Haiku 5.5, 볼트 하드닝 세션 기록 추가; 아래 원래 작성자 표기는 2026-12-02 기준). 이 파일은 "지금 바로 이어갈 정보"와 세션 기록을 담는다. 세부는 다른 문서로 링크한다.
 
 ## 30초 요약
 
@@ -47,6 +47,21 @@
 - 이 문서의 서버 사실은 2026-12-02 시점이다. 오래되면 다시 확인한다.
 
 ## 세션 기록 (최신이 위)
+
+### 2026-12-16 — Claude Code (Haiku 5.5): 볼트 하드닝 (일일 상한·상태 보존·스케일·타이머·rsync)
+- 브랜치 `khsqowp/vault-hardening`(origin/main `8279cf6` 기준). 커밋: claim `e69e1b3`, `8ee3471`(perf: 쌍 점수 인덱스화 + 상태 보존), `d2a6bd3`(fix: accept가 제안 인덱스에 승인 기록), `25d53a1`(feat: 일일 비용·초안 상한, 호출 전 예약, max_tokens 클램프), `89e161f`(feat: systemd 타이머 준비), `b1f5a99`(fix: sync_vault rsync 건수 통일). 푸시·서버 반영·타이머 설치 안 함.
+- 변경: `merge_drafts.py`(SpendLedger, plan_call, `--daily-max-cost` 0.10, `--daily-max-drafts` 10), `link_proposals.py`(`score_pairs` 역색인 + 동일 부동소수 합산 순서, `refresh_index`, `NON_PENDING_STATUSES`), `scripts/sync_vault.sh`(`-rlti` 기반 건수, `SYNC_RSYNC_BIN`), `scripts/systemd/linkcollect-vault.{service,timer}`, 테스트 `tests/test_merge_spend.py`·`test_status_interplay.py`·`test_link_scale.py`·`test_systemd_units.py`, 기존 `test_merge_drafts.py`·`test_sync_vault.py` 갱신, `README.md`.
+- 설계 결정:
+  - 원장은 `<vault>/.linkcollect/merge_spend.json`(볼트 루트, `LinkCollect/` 밖). `sync_vault.sh`는 `LinkCollect/.linkcollect/`만 `--delete`하므로 원장은 동기화로 지워지지 않는다. 잠금은 `fcntl.flock`(`.merge_spend.lock`). 원장이 손상되면 0으로 되돌리지 않고 실행을 거부한다.
+  - 호출 전 예약 = 최악 비용: 프롬프트는 UTF-8 바이트 수만큼 입력 단가, 출력은 `max_tokens` 상한 × 출력 단가, 요청 수수료 포함. 단가는 `ai_notes`의 추정 상수(`INPUT/OUTPUT_COST_PER_MILLION_ESTIMATE`, `SEARCH_REQUEST_FEE_ESTIMATE`)다. 실측 단가가 아니므로 `[추정]`. 남은 예산에 맞게 `max_tokens`를 줄이며, 300 토큰 미만이면 호출하지 않는다.
+  - 실패한 호출은 예약을 그대로 둔다(과금 여부를 모르므로). 실제 비용이 예약을 넘으면 그 실행을 `stop=overshoot`로 멈추고 기록한다(유효한 초안은 보존).
+  - 제안 상태: `approved`/`applied`/`rejected` 제안은 md를 지워도 `pending`으로 되살아나지 않는다. `merge_drafts --accept`는 `proposals.jsonl`을 갱신해 승인을 기록한다. accept 후에도 제안은 `approved`로 남아 `--apply`로 연결 노트가 생길 수 있다(의도된 동작: 사용자가 둘 다 승인한 것).
+  - 스케일: 쌍 점수는 역색인 후보 + 같은 순서의 부동소수 누적이라 결과가 전수 비교와 비트 단위로 같다(무작위 말뭉치 3시드 × 임계값 3 × top-k 3 = 27조합으로 검증). 3000노트 합성 벤치 약 5초(Mac). 공유 용어가 모든 노트에 있으면(예: 카테고리 하나) 후보가 n²에 가까워진다. `shortcut` 주석에 상한과 업그레이드 조건(접두사 필터 또는 상위 k 가지치기)을 적었다.
+  - rsync: openrsync(`/usr/bin/rsync`)는 `--stats`에 삭제 건수가 없다. 로컬 실측(Homebrew 3.5.2 vs openrsync, 같은 디렉터리)에서 `-i` 출력의 `^[<>]f`·`^\*deleting` 건수가 동일함을 확인하고 그 방식으로 셌다.
+- 검증: `python3 -m unittest discover -s tests` 214개 통과, `/usr/bin/python3`(3.9.6) 214개 통과. 변경 Python `ast.parse(feature_version=(3, 9))` 통과, `bash -n scripts/sync_vault.sh` 통과, `git diff --check origin/main...HEAD` 통과. 로컬 rsync 실측은 `/private/tmp` 스크래치 디렉터리에서만 했다(네트워크·ssh 없음).
+- 건너뛴 것·미확인: 실 AI 호출, 실제 `oracleserver` rsync, 서버 타이머 설치(`systemctl --user`), `systemd-analyze verify`(Mac에 없음, 파싱 테스트로 대신함), 실제 provider 단가 확인, 유닛의 `Nice`·`NoNewPrivileges`가 서버 systemd 버전에서 문제 없는지.
+- 위험: 1회 예약이 실행 상한(기본 0.05)의 대부분을 차지하므로 실행 1회에 호출 1~2건이 한계다. 일일 0.10 상한에서는 실제 비용이 예약보다 훨씬 작으면 그날 여러 건이 가능하다. 상한 값 조정은 사용자 결정 사항이다.
+- 후속: 실측 단가로 `ai_notes` 상수 교체(또는 응답 `usage.cost` 축적), 서버 배포 후 타이머 설치 승인, 밀집 말뭉치 대비 접두사 필터 검토.
 
 ### 2026-12-16 — Claude Code (Haiku 5.5): 병합 초안 `merge_drafts.py` + 볼트 동기화 `scripts/sync_vault.sh`
 - 브랜치 `khsqowp/merge-drafts`(origin/main `338c385` 기준). 커밋: claim `861b2bf`, `0cdf8de`(ai_notes `chat_completion` 추가만), `0e65cdf`(merge_drafts), `fb4f947`(sync 스크립트·테스트), `a29dbcb`(README 워크플로 절), `274f436`(비용 예약 수정), 이 기록 커밋.
