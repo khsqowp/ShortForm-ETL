@@ -150,7 +150,7 @@ python3 link_proposals.py --vault /path/to/vault --apply [--dry-run]
 3. **승인** (Obsidian에서 제안 노트 status 를 `approved` 로 변경)
 4. **병합 초안** (AI 호출, 기본은 dry-run): `python3 merge_drafts.py --vault <vault>` 로 대상을 확인한 뒤, `--live` 를 붙여 실행합니다. 상한은 실행 단위 `--max-drafts`(기본 3)·`--max-cost`(기본 0.05 USD)와, 하루(UTC) 단위 `--daily-max-cost`(기본 0.10 USD)·`--daily-max-drafts`(기본 10)입니다. 하루 누적은 `<vault>/.linkcollect/merge_spend.json`에 기록되며 실행이 여러 번이어도 합산됩니다(이 파일은 `LinkCollect/` 밖에 있어 동기화로 덮어쓰이지 않습니다). 호출 전에 최악의 비용을 예약하고, 응답이 오면 실제 비용으로 바꿉니다. 실패한 호출의 예약은 그대로 남습니다. `max_tokens`는 남은 예산을 넘지 않도록 줄어듭니다. 재시도는 호출당 1회입니다. 결과는 `curated/_inbox/merge_drafts/<id>.md`(status `pending_review`)에만 생깁니다. 원장 파일이 손상되면 실행을 거부하고 0원으로 되돌리지 않습니다.
 5. **채택**: 초안을 검토한 뒤 status 를 `approved` 로 바꾸고 `python3 merge_drafts.py --vault <vault> --accept <id>` 를 실행하면 `curated/merged/<slug>.md`로 복사되고 초안은 `applied` 가 됩니다. 같은 이름의 파일은 덮어쓰지 않고 거부합니다.
-6. **동기화** (Mac ↔ 서버): `scripts/sync_vault.sh [--dry-run] <vault>`. `generated/`와 `.linkcollect/`는 서버가 정본이라 `--delete`로 내려받고, `curated/`는 양방향(`rsync -u`, 새 파일 우선, `--delete` 없음)입니다. ssh 별칭 `oracleserver`를 씁니다. 볼트는 개발 코드 디렉터리(`~/CODE` 등) 아래나 이 저장소 안에는 둘 수 없습니다.
+6. **동기화** (Mac ↔ 서버): `scripts/sync_vault.sh [--dry-run] <vault>`. `generated/`와 `.linkcollect/`는 서버가 정본이라 `--delete`로 내려받고, `curated/`는 양방향(`rsync -u`, 새 파일 우선, `--delete` 없음)입니다. ssh 별칭 `oracleserver`를 씁니다. rsync는 Homebrew 3.x와 macOS 기본 openrsync 둘 다 동작하며, 실행 시 어느 쪽인지 출력합니다. 건수는 `-i` 출력(전송 `>f`/`<f`, 삭제 `*deleting`)에서 세므로 두 빌드의 출력 차이에 영향을 받지 않습니다. 다른 바이너리를 쓰려면 `SYNC_RSYNC_BIN=/opt/homebrew/bin/rsync`처럼 지정합니다. 볼트는 개발 코드 디렉터리(`~/CODE` 등) 아래나 이 저장소 안에는 둘 수 없습니다.
 
 `merge_drafts.py`의 AI 호출은 `ai_notes.py`의 `chat_completion`(OpenAI 호환, `LINKCOLLECT_AI_*` 설정)을 씁니다. 테스트는 모두 가짜 제공자로 실행되며 네트워크를 쓰지 않습니다.
 

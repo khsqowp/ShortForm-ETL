@@ -57,20 +57,35 @@ if [ -n "$REPO_ROOT" ] && [ "$VAULT_TOP" = "$REPO_ROOT" ]; then
 fi
 
 [ -d "$VAULT/LinkCollect" ] || die "no LinkCollect/ folder in the vault (run obsidian_export.py first)"
-command -v rsync >/dev/null || die "rsync not found"
 command -v ssh >/dev/null || die "ssh not found"
 
-# rsync --stats prints counts only; file names appear only in rsync error text.
+# Two rsync builds are common: Homebrew rsync 3.x and macOS /usr/bin/rsync (openrsync, protocol 29).
+# openrsync's --stats has no deletion count and words its transfer count differently, so counts come
+# from the -i itemized lines that both print: "<f"/">f" for each transferred file, "*deleting" for each delete.
+RSYNC_BIN="${SYNC_RSYNC_BIN:-rsync}"
+command -v "$RSYNC_BIN" >/dev/null 2>&1 || die "rsync not found (set SYNC_RSYNC_BIN to a binary path)"
+RSYNC_BANNER="$("$RSYNC_BIN" --version 2>/dev/null | head -n 1 || true)"
+case "$RSYNC_BANNER" in
+    *openrsync*)
+        echo "rsync: openrsync ($(command -v "$RSYNC_BIN")); for rsync 3.x install Homebrew rsync and set SYNC_RSYNC_BIN=/opt/homebrew/bin/rsync" ;;
+    *"version 3."*) echo "rsync: $RSYNC_BANNER ($(command -v "$RSYNC_BIN"))" ;;
+    *) echo "rsync: unrecognised version banner, counts still come from -i output ($(command -v "$RSYNC_BIN"))" ;;
+esac
+
+# File names appear in the itemized output only; it is parsed for counts and never printed on success.
 run_rsync() {
     local label="$1"
     shift
     local out
-    if ! out="$(rsync -rlt --stats ${DRY_RUN:+--dry-run} -e 'ssh -o BatchMode=yes' "$@" 2>&1)"; then
+    if ! out="$("$RSYNC_BIN" -rlti ${DRY_RUN:+--dry-run} -e 'ssh -o BatchMode=yes' "$@" 2>&1)"; then
         printf '%s\n' "$out" >&2
         die "rsync failed: $label"
     fi
     echo "$label"
-    printf '%s\n' "$out" | grep -E 'Number of (regular )?files transferred|Number of deleted files' | sed 's/^/  /' || true
+    printf '%s\n' "$out" | awk '
+        /^[<>]f/ { transferred++ }
+        /^\*deleting/ { deleted++ }
+        END { printf "  transferred files: %d\n  deleted files: %d\n", transferred + 0, deleted + 0 }'
 }
 
 REMOTE_LC="$REMOTE_HOST:$REMOTE_VAULT/LinkCollect"

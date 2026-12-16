@@ -8,14 +8,29 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts' / 'sync_vault.sh'
 
-# One log line per rsync call; output mimics rsync --stats counts only.
+# One log line per rsync call; output mimics rsync -i itemized lines (two transfers, one delete).
+FAKE_ITEMIZED = (
+    'echo ">f+++++++++ a.txt"\n'
+    'echo ">f+++++++++ sub/b.txt"\n'
+    'echo "*deleting   old.txt"\n'
+)
 FAKE_RSYNC = (
     '#!/bin/bash\n'
+    'if [ "$1" = "--version" ]; then echo "rsync  version 3.5.2  protocol version 33"; exit 0; fi\n'
     'printf "%s " "$@" >> "$FAKE_RSYNC_LOG"\n'
     'printf "\\n" >> "$FAKE_RSYNC_LOG"\n'
-    'echo "Number of regular files transferred: 2"\n'
-    'echo "Number of deleted files: 0"\n'
+    + FAKE_ITEMIZED
 )
+
+
+def fake_openrsync(banner='openrsync: protocol version 29'):
+    return (
+        '#!/bin/bash\n'
+        'if [ "$1" = "--version" ]; then echo "' + banner + '"; exit 0; fi\n'
+        'printf "%s " "$@" >> "$FAKE_RSYNC_LOG"\n'
+        'printf "\\n" >> "$FAKE_RSYNC_LOG"\n'
+        + FAKE_ITEMIZED
+    )
 
 
 class TestSyncVault(unittest.TestCase):
@@ -33,9 +48,10 @@ class TestSyncVault(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def run_script(self, *args, script=SCRIPT):
-        env = {'PATH': str(self.bin) + os.pathsep + os.environ.get('PATH', ''),
+    def run_script(self, *args, script=SCRIPT, extra_env=None, path=None):
+        env = {'PATH': path if path is not None else str(self.bin) + os.pathsep + os.environ.get('PATH', ''),
                'FAKE_RSYNC_LOG': str(self.log), 'HOME': os.environ.get('HOME', '')}
+        env.update(extra_env or {})
         return subprocess.run(['bash', str(script)] + list(args), env=env,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
 
@@ -104,8 +120,50 @@ class TestSyncVault(unittest.TestCase):
         self.assertEqual(len(self.invocations()), 4)
         for call in self.invocations():
             self.assertNotIn('--dry-run', call)
-        self.assertIn('Number of regular files transferred: 2', result.stdout)
+            self.assertNotIn('--stats', call)
+            self.assertIn('-rlti', call)
+        self.assertEqual(result.stdout.count('  transferred files: 2'), 4)
+        self.assertEqual(result.stdout.count('  deleted files: 1'), 4)
+        self.assertNotIn('a.txt', result.stdout)
         self.assertIn('sync complete', result.stdout)
+
+    def test_homebrew_rsync_is_reported_by_version_banner(self):
+        result = self.run_script(str(self.vault))
+        self.assertIn('rsync: rsync  version 3.5.2', result.stdout)
+
+    def test_openrsync_is_detected_and_still_counts_transfers_and_deletes(self):
+        (self.bin / 'rsync').write_text(fake_openrsync(), encoding='utf-8')
+        result = self.run_script(str(self.vault))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('rsync: openrsync', result.stdout)
+        self.assertIn('SYNC_RSYNC_BIN=/opt/homebrew/bin/rsync', result.stdout)
+        self.assertEqual(result.stdout.count('  transferred files: 2'), 4)
+        self.assertEqual(result.stdout.count('  deleted files: 1'), 4)
+        self.assertIn('sync complete', result.stdout)
+
+    def test_unrecognised_banner_warns_but_runs(self):
+        (self.bin / 'rsync').write_text(fake_openrsync(banner='mystery rsync 9'), encoding='utf-8')
+        result = self.run_script(str(self.vault))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('unrecognised version banner', result.stdout)
+
+    def test_sync_rsync_bin_overrides_the_binary_on_path(self):
+        other = self.tmp / 'other-rsync'
+        other.write_text(fake_openrsync(banner='rsync  version 3.4.1  protocol version 32'), encoding='utf-8')
+        other.chmod(0o755)
+        other_log = self.tmp / 'other.log'
+        other.write_text(other.read_text(encoding='utf-8').replace('$FAKE_RSYNC_LOG', str(other_log)), encoding='utf-8')
+        result = self.run_script(str(self.vault), extra_env={'SYNC_RSYNC_BIN': str(other)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('rsync: rsync  version 3.4.1', result.stdout)
+        self.assertEqual(self.invocations(), [])
+        self.assertEqual(len(other_log.read_text(encoding='utf-8').splitlines()), 4)
+
+    def test_missing_rsync_binary_fails_with_a_clear_message(self):
+        result = self.run_script(str(self.vault), extra_env={'SYNC_RSYNC_BIN': str(self.tmp / 'nope')})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('rsync not found', result.stderr)
+        self.assertEqual(self.invocations(), [])
 
     def test_rsync_failure_stops_the_run(self):
         (self.bin / 'rsync').write_text('#!/bin/bash\necho "boom" >&2\nexit 23\n', encoding='utf-8')
