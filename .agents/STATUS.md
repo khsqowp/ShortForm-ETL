@@ -10,7 +10,7 @@
 |---|---|---|---|---|
 | Codex | 현재 저장소 내 Claude/Codex 기록·문서·Git 이력 추적 | 2026-12-21 15:26 KST | 완료 | `.agents/HANDOFF.md` 2026-12-21 항목 참조. 저장소 밖 worktree와 서버는 내용 미열람 |
 | Codex | Claude Code·Codex CLI 터미널 세션 저장소에서 LinkCollect 로그 위치와 기록 대조 | 2026-12-21 15:31 KST | 완료 | 사용자 요청으로 `~/.claude/projects/`, `~/.codex/sessions/`의 프로젝트 관련 메타데이터·세션 기록을 확인; 요약은 HANDOFF 참조 |
-| Codex | 전국 행정구역 태그 검토 코드 커밋·운영 반영·근거 있는 DB 갱신 | 2026-12-21 16:27 KST | 완료 | `41a3046` 배포, DB 백업 후 공식표/Naver 근거 행만 보정. 13건은 미확정 유지. DB integrity ok, 329 tests 통과, API 166건/태그 누출 0건 확인 |
+| Codex | 전국 행정구역 태그 검토 코드 커밋·운영 반영·근거 있는 DB 갱신 | 2026-12-21 16:27 KST | 완료 | `41a3046` 배포, DB 백업 후 공식표·Naver·공개 매장 주소 근거로 14건 추가 보정. 모든 166건 시도·시군구 확정, 36건 동까지 확정. API tags 불일치 0건 |
 | Claude Code (Sonnet 5.5) | OAB/Handoff 연결, 서버 `e0c6b7e` 병합(non-force), SSH 별칭 복구, 문서 커밋, 정합성 검증 | 2026-12-02 | 완료 | 다른 Codex 세션은 읽기 전용 검증만 수행 |
 | Claude Code (Sonnet 5.5) | `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.agents/*` 신설 | 2026-12-02 | 완료 | 소스코드·설정은 변경하지 않음 |
 | Codex | LinkCollect 공통 문서 대조 및 장소 지역검색 요구사항 인수인계 | 2026-12-02 | 완료 | 요구사항은 CONTEXT/DECISIONS에 병합. 다른 Codex 세션의 고유 기록은 OAB 활성 에이전트 0명으로 확인 불가(T12 유지) |
@@ -60,17 +60,18 @@
 
 ## 미해결 문제 (상태 확인일이 붙은 항목은 최신 섹션과 대조)
 
-### 2026-12-21 T14 사후 검증 (Oracle SSH, SQLite, HTTP)
+### 2026-12-22 T14 잔여 행 후속 검증 (Oracle SSH, SQLite, HTTP)
 
-- 운영 HEAD `41a3046`; 코드·공식 CSV SHA-256은 로컬과 서버가 일치한다. 배포 전 SQLite 백업은 `/home/opc/backups/linkcollect-20261221-pre-region-tags-41a3046/`에 두었다. 백업 DB SHA-256은 HANDOFF에 기록했다.
-- 사후 DB 집계: places 166, `region_sido` 153, `region_sigungu` 152, `region_dong` 25, 시도 미확정 13, `PRAGMA integrity_check=ok`. `/api/places` 166건 응답의 tags와 지역 컬럼 간 불일치 0건.
-- Naver Reverse Geocoding 9건 성공: 시도·시군구는 모두 확인. 넓은 지역명 좌표로 조회된 7건은 동을 비워 두고, 정확한 길동 질의 1건과 도로명 주소가 있는 테라로사 1건만 동까지 기록했다.
-- Naver Forward Geocoding은 대상 14건과 유효 주소 대조 1건에서 모두 `totalCount=0`. Naver API HUB Local Search 22건은 HTTP 401. 남은 13건은 주소·좌표 또는 검색 결과가 없어 확정 근거가 없으므로 기존 지역 태그를 보존했다.
+- 운영 코드 HEAD `41a3046`; 코드·공식 CSV SHA-256은 로컬과 서버가 일치한다. 2026-12-21 사전 DB 백업은 `/home/opc/backups/linkcollect-20261221-pre-region-tags-41a3046/`, 잔여 검토 전 백업은 `/home/opc/backups/linkcollect-20261222-pre-location-recheck/`에 있다. 두 번째 백업 SHA-256 `3e77617490e2ebad876cef69a7722f0099cd75d42145830ecc357bd3d0c77894`.
+- 사후 DB 집계: places 166, `region_sido` 166, `region_sigungu` 166, `region_dong` 36, `PRAGMA integrity_check=ok`. `/api/places` 166건 응답의 tags와 지역 컬럼 간 불일치 0건.
+- 2026-12-21 Naver Reverse Geocoding 9건은 시도·시군구를 확인했다. 넓은 지역명 좌표 7건은 동을 비워 두고, 정확한 길동 질의와 도로명 주소가 있는 테라로사 2건만 동을 기록했다. Forward Geocoding은 대상 14건과 유효 주소 대조 1건 모두 `totalCount=0`. Naver API HUB Local Search 22건은 HTTP 401.
+- 2026-12-22 최초 미확정 13건을 원본 Instagram 장소 목록과 공개 매장 주소로 다시 대조했다. 11건은 매장명·주소를 맞춰 법정동까지 적용했다. 나머지 2건은 이름 불일치 또는 부정확한 전사 때문에 동을 추정하지 않았고, 원본의 건대/잠실 문맥으로 구군까지만 적용했다. 별도 `인천 검단` 1건도 행정안전부 표의 2026-07-01 시행 `검단구`로 보완했다. 결과적으로 166곳 모두 시도·시군구가 채워졌다.
+- 지역 필드 전체가 2026-07-20 공식 법정/행정 코드표의 이름 및 상위 구군과 일치했다(시도·시군구·동 값 불일치 각 0건).
 - 서버에서 `systemctl` 조회 시 `linkcollect.service` 유닛을 찾지 못했으나, 당시 실행 프로세스 `/usr/bin/python3 .../linkcollect_app.py`와 `GET /health`의 `{"status":"ok"}`를 확인했다. 따라서 프로세스와 HTTP health는 확인했고 systemd unit 상태는 미확인이다.
 - 전체 테스트 `python3 -m unittest discover -s tests`: 329개 통과(서버).
 
 1. 서버 git 이력 `e0c6b7e`와 Mac/GitHub의 하드닝 커밋 이력이 다르다. 코드 내용이 같다는 선행 확인은 있으나 이력 정리는 T10이며 사용자 승인 전 서버 변경 금지.
-2. 장소 좌표 `no_result` 14건은 Naver Forward Geocoding에서도 결과가 없었다(2026-12-21). Naver API HUB Local Search는 401이었다. 지역 태그 미확정 13건은 근거 부족으로 보존했다. 지역 내 하위 행정동 검색 기능은 별도 신규 요구사항이며 미구현.
+2. 장소 좌표 `no_result` 14건은 Naver Forward Geocoding에서도 결과가 없었다(2026-12-21). Naver API HUB Local Search는 401이었다. 2026-12-22 기준 위치 태그 시도·시군구는 모두 채웠으나, 모호한 두 장소의 동은 정확한 주소 확인 전까지 비워 두었다. 지역 내 하위 행정동 검색 기능은 별도 신규 요구사항이며 미구현.
 3. 다운로드 실패 10건과 키워드 검증 누출 사례는 2026-12-02 선행 점검의 기록이며 현재 상태는 재확인하지 않았다.
 4. 로컬 `.fast/` 정리 여부는 미결(T8). `.DS_Store`, `.gemini/`, `.mcp.json`도 현재 미추적 항목으로 남아 있으나 이번 요청에서 변경하지 않았다.
 5. OAB 레지스트리는 이번 세션에서 실행 확인, 활성 에이전트 0명. 다른 Codex 세션의 자체 작업 이력은 조회하지 못했다(T12).

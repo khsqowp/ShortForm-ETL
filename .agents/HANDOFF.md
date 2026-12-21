@@ -48,7 +48,7 @@
 
 ## 세션 기록 (최신이 위)
 
-### 2026-12-21 — Codex: 전국 행정구역 기준표, Naver 재검토 및 운영 DB 보정
+### 2026-12-21~22 — Codex: 전국 행정구역 기준표, Naver 재검토 및 운영 DB 보정
 
 - 목표: 공식 행정구역 코드를 기준으로 기존 장소 지역 태그의 오염 원인을 찾고, 주소 근거가 있는 값만 정규화한다.
 - 원본: 행정안전부 `jscode20260720.zip` (SHA-256 `18b5c31bf8bbc341828513c35dcbd6265d934f27be41c3fc77984ddf1d377783`); 적용 기준일 2026-07-20. `reference_data/README.md`에 설명과 예외를 기록했다.
@@ -56,11 +56,13 @@
 - 최초 확인: 운영 SQLite 읽기 전용 조회에서 장소 166건 중 128건은 시도 약칭 정규화 후보, 2건은 시군구 세분화 후보, 14건은 시도·시군구가 일치, 22건은 주소로 시도 확인 불가였다. 주소에서 시도 144건, 시군구 143건, 읍면동 23건을 파싱했다. 장소 태그 API가 연결된 모든 job 태그를 장소마다 합쳐 잘못된 태그를 노출할 수 있었다.
 - 변경: `linkcollect_app.py`는 job 태그를 장소별 위치 태그로 합치지 않고, 장소의 시도·시군구·읍면동 값만 반환한다. `linkcollect_pipeline.py`는 공식 표에서 주소의 행정구역을 읽고, schema 초기화 때 기존 `places` 값을 정규화한다. `region_dong` 필드를 추가했다. `reference_data/`에 원본 ZIP, 생성기, 전국 CSV 3종 및 안내문을 추가했다. `reports/location_tag_audit_20261221.csv`는 운영 166행의 현재/제안 값을 담은 로컬 상세 보고서다.
 - 검증: `python3 -m unittest discover -s tests` — 329개 통과. `python3 scripts/build_region_reference.py` 성공. `git diff --check` 및 Python 3.9 문법 파싱 통과. 생성기·태그 파서·API에서 장소별 태그 비전파, 행정동 표기 정규화, 판정 불가 행의 저장값 보존을 회귀 검증했다. 코드 리뷰에서 발견한 판정불가 값 삭제 위험과 `강원`/`전라북도` 별칭 누락을 수정했다.
-- Naver 확인: Reverse Geocoding 9건은 모두 성공해 시도·시군구를 확인했다. 넓은 이름 좌표 7건에는 동을 적용하지 않았다. 정확한 `길동` 질의와 주소가 명시된 테라로사 잠실한강공원점 2건만 동을 적용했다. Forward Geocoding은 저장 주소/이름 대상 14건과 유효 주소 대조 1건 모두 `totalCount=0`. API HUB Local Search 22건은 HTTP 401이라 검색 결과를 얻지 못했다. Naver 월 무료 할당량 잔여 및 실제 과금은 확인하지 않았다.
+- Naver 확인(2026-12-21): Reverse Geocoding 9건은 모두 성공해 시도·시군구를 확인했다. 넓은 이름 좌표 7건에는 동을 적용하지 않았다. 정확한 `길동` 질의와 주소가 명시된 테라로사 잠실한강공원점 2건만 동을 적용했다. Forward Geocoding은 저장 주소/이름 대상 14건과 유효 주소 대조 1건 모두 `totalCount=0`. API HUB Local Search 22건은 HTTP 401이라 검색 결과를 얻지 못했다. Naver 월 무료 할당량 잔여 및 실제 과금은 확인하지 않았다.
 - 배포/백업: `41a3046`을 GitHub에 push하고 서버에서 fast-forward했다. 배포 전 백업 경로 `/home/opc/backups/linkcollect-20261221-pre-region-tags-41a3046/`. SQLite 백업 SHA-256 `e1bc9e3591a230df7d3f8679ebeca2b9a4a43c113e9cc6692064d48b022f91a5`; 기존 app/pipeline 백업 해시는 서버 백업 파일에 대해 각각 확인했다.
-- 수동 DB 수정: 공식 행정구역표로 128건 시도 이름 정규화와 2건 시군구 세분화, Naver Reverse Geocoding 근거로 9건 시도·시군구와 2건 동을 적용했다. 사후 집계는 places 166, 시도 153, 시군구 152, 동 25, 시도 미확정 13, SQLite integrity `ok`. 나머지 13건은 주소/검색 응답 근거가 없어 저장값을 보존했다.
+- 수동 DB 수정(2026-12-21): 공식 행정구역표로 128건 시도 이름 정규화와 2건 시군구 세분화, Naver Reverse Geocoding 근거로 9건 시도·시군구와 2건 동을 적용했다.
+- 잔여 행 검토(2026-12-22): 앞서 미확정 13건 중 원본 Instagram 장소 목록과 공개 매장 주소를 대조해 11건의 법정동까지 확정했다. 나머지 2건은 전사된 상호 불일치 또는 장소 설명이 넓어 동을 추정하지 않고 구군까지만 적용했다. 추가로 `인천 검단` 1건에 행정안전부 2026-07-20 공식 기준표의 `검단구`를 적용했다(시행 2026-07-01). 최종 집계: places 166, 시도 166, 시군구 166, 동 36, 공식 코드표 미일치값 0, SQLite integrity `ok`. 상세 14건별 근거와 공개 출처 URL은 로컬 전용 `reports/location_tag_recheck_20261222.csv`에 보관했다.
+- 잔여 검토 전 백업: `/home/opc/backups/linkcollect-20261222-pre-location-recheck/linkcollect.sqlite3`, SHA-256 `3e77617490e2ebad876cef69a7722f0099cd75d42145830ecc357bd3d0c77894`.
 - 서비스 검증: 테스트 329개 통과. `/api/places`에서 166건과 장소별 지역 tags를 확인했고 지역 컬럼과 tags 불일치 0건. `GET /health`는 `{"status":"ok"}`였고 Python app 프로세스가 실행 중이었다. SSH의 `systemctl`에는 `linkcollect.service` 유닛이 없어 systemd unit active 여부는 확인하지 못했다.
-- 비공개 산출물: `reports/location_tag_audit_20261221.csv`에는 운영 장소 이름/주소가 있어 로컬에만 보관하며 커밋하지 않았다. Naver 재검토에서 남은 13건도 판정 불가로 기록한다.
+- 비공개 산출물: `reports/location_tag_audit_20261221.csv`와 `reports/location_tag_recheck_20261222.csv`에는 운영 장소 이름/주소와 행별 근거가 있어 로컬에만 보관하며 커밋하지 않았다.
 
 ### 2026-12-21 — Codex: 저장소 내 Claude/Codex 작업 기록 추적
 - 확인 범위: 저장소 내 Markdown 문서(`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `README.md`, `docs/`, `.agents/`)의 세션·날짜·커밋·worktree 관련 기록, 현재 checkout의 Git refs·로그·worktree 등록 정보, `.claude/`·`.gemini/`·`.fast/`의 파일/디렉터리 목록.
