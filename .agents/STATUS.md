@@ -1,6 +1,6 @@
 # STATUS — 현재 상태
 
-최종 갱신: 2026-12-21 (전국 행정구역 표 및 장소 태그 대조 추가; 운영 DB는 읽기 전용 확인). 확인 방법을 각 항목에 적었다. `[추정]`은 확인하지 못한 내용.
+최종 갱신: 2026-12-21 (T14 코드 배포, Naver 재검토, 운영 DB 보정 및 사후 검증 완료). 확인 방법을 각 항목에 적었다. `[추정]`은 확인하지 못한 내용.
 
 ## 진행 중 작업 (claim 표)
 
@@ -10,7 +10,7 @@
 |---|---|---|---|---|
 | Codex | 현재 저장소 내 Claude/Codex 기록·문서·Git 이력 추적 | 2026-12-21 15:26 KST | 완료 | `.agents/HANDOFF.md` 2026-12-21 항목 참조. 저장소 밖 worktree와 서버는 내용 미열람 |
 | Codex | Claude Code·Codex CLI 터미널 세션 저장소에서 LinkCollect 로그 위치와 기록 대조 | 2026-12-21 15:31 KST | 완료 | 사용자 요청으로 `~/.claude/projects/`, `~/.codex/sessions/`의 프로젝트 관련 메타데이터·세션 기록을 확인; 요약은 HANDOFF 참조 |
-| Codex | 전국 행정구역 태그 검토 코드 커밋·운영 반영·근거 있는 DB 갱신 | 2026-12-21 16:27 KST | 진행 | 로컬 검증 후 commit/push. 운영 접근은 Telegram 토큰 재발급 확인 게이트 대기. 판정 불가 값은 보존 |
+| Codex | 전국 행정구역 태그 검토 코드 커밋·운영 반영·근거 있는 DB 갱신 | 2026-12-21 16:27 KST | 완료 | `41a3046` 배포, DB 백업 후 공식표/Naver 근거 행만 보정. 13건은 미확정 유지. DB integrity ok, 329 tests 통과, API 166건/태그 누출 0건 확인 |
 | Claude Code (Sonnet 5.5) | OAB/Handoff 연결, 서버 `e0c6b7e` 병합(non-force), SSH 별칭 복구, 문서 커밋, 정합성 검증 | 2026-12-02 | 완료 | 다른 Codex 세션은 읽기 전용 검증만 수행 |
 | Claude Code (Sonnet 5.5) | `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.agents/*` 신설 | 2026-12-02 | 완료 | 소스코드·설정은 변경하지 않음 |
 | Codex | LinkCollect 공통 문서 대조 및 장소 지역검색 요구사항 인수인계 | 2026-12-02 | 완료 | 요구사항은 CONTEXT/DECISIONS에 병합. 다른 Codex 세션의 고유 기록은 OAB 활성 에이전트 0명으로 확인 불가(T12 유지) |
@@ -60,8 +60,17 @@
 
 ## 미해결 문제 (상태 확인일이 붙은 항목은 최신 섹션과 대조)
 
+### 2026-12-21 T14 사후 검증 (Oracle SSH, SQLite, HTTP)
+
+- 운영 HEAD `41a3046`; 코드·공식 CSV SHA-256은 로컬과 서버가 일치한다. 배포 전 SQLite 백업은 `/home/opc/backups/linkcollect-20261221-pre-region-tags-41a3046/`에 두었다. 백업 DB SHA-256은 HANDOFF에 기록했다.
+- 사후 DB 집계: places 166, `region_sido` 153, `region_sigungu` 152, `region_dong` 25, 시도 미확정 13, `PRAGMA integrity_check=ok`. `/api/places` 166건 응답의 tags와 지역 컬럼 간 불일치 0건.
+- Naver Reverse Geocoding 9건 성공: 시도·시군구는 모두 확인. 넓은 지역명 좌표로 조회된 7건은 동을 비워 두고, 정확한 길동 질의 1건과 도로명 주소가 있는 테라로사 1건만 동까지 기록했다.
+- Naver Forward Geocoding은 대상 14건과 유효 주소 대조 1건에서 모두 `totalCount=0`. Naver API HUB Local Search 22건은 HTTP 401. 남은 13건은 주소·좌표 또는 검색 결과가 없어 확정 근거가 없으므로 기존 지역 태그를 보존했다.
+- 서버에서 `systemctl` 조회 시 `linkcollect.service` 유닛을 찾지 못했으나, 당시 실행 프로세스 `/usr/bin/python3 .../linkcollect_app.py`와 `GET /health`의 `{"status":"ok"}`를 확인했다. 따라서 프로세스와 HTTP health는 확인했고 systemd unit 상태는 미확인이다.
+- 전체 테스트 `python3 -m unittest discover -s tests`: 329개 통과(서버).
+
 1. 서버 git 이력 `e0c6b7e`와 Mac/GitHub의 하드닝 커밋 이력이 다르다. 코드 내용이 같다는 선행 확인은 있으나 이력 정리는 T10이며 사용자 승인 전 서버 변경 금지.
-2. 장소 좌표 `no_result` 14건(2026-12-02 선행 서버 재집계). 이름 검색 API 구독은 이번 세션에서 재확인하지 않았다. 지역 내 하위 행정동 검색 기능은 별도 신규 요구사항이며 미구현.
+2. 장소 좌표 `no_result` 14건은 Naver Forward Geocoding에서도 결과가 없었다(2026-12-21). Naver API HUB Local Search는 401이었다. 지역 태그 미확정 13건은 근거 부족으로 보존했다. 지역 내 하위 행정동 검색 기능은 별도 신규 요구사항이며 미구현.
 3. 다운로드 실패 10건과 키워드 검증 누출 사례는 2026-12-02 선행 점검의 기록이며 현재 상태는 재확인하지 않았다.
 4. 로컬 `.fast/` 정리 여부는 미결(T8). `.DS_Store`, `.gemini/`, `.mcp.json`도 현재 미추적 항목으로 남아 있으나 이번 요청에서 변경하지 않았다.
 5. OAB 레지스트리는 이번 세션에서 실행 확인, 활성 에이전트 0명. 다른 Codex 세션의 자체 작업 이력은 조회하지 못했다(T12).
