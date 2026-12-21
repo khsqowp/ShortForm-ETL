@@ -229,7 +229,7 @@ def knowledge_list(include_hidden=False, limit=200, offset=0):
 def places_list(include_hidden=False):
     with db_conn() as db:
         rows = db.execute('''SELECT p.id,p.name,p.address,p.category,p.category_group,p.keywords,p.latitude,p.longitude,p.naver_map_url,
-            p.geocode_status,p.region_sido,p.region_sigungu,p.hidden,p.created_at,COUNT(s.job_id) AS source_count,
+            p.geocode_status,p.region_sido,p.region_sigungu,p.region_dong,p.hidden,p.created_at,COUNT(s.job_id) AS source_count,
             (SELECT s2.job_id FROM place_sources s2 JOIN jobs j2 ON j2.id=s2.job_id
              WHERE s2.place_id=p.id AND j2.media_path!='' ORDER BY j2.created_at DESC LIMIT 1) AS thumbnail_job_id
             FROM places p LEFT JOIN place_sources s ON s.place_id=p.id
@@ -245,10 +245,7 @@ def places_list(include_hidden=False):
                 item['keywords'] = []
             item['precision'] = address_precision(item.get('address'))
             item['thumbnail_job_id'] = item.get('thumbnail_job_id') or ''
-            tag_rows = db.execute('''SELECT DISTINCT t.name FROM place_sources ps
-                JOIN job_tags jt ON jt.job_id=ps.job_id JOIN tags t ON t.id=jt.tag_id
-                WHERE ps.place_id=? ORDER BY t.name''', (item['id'],)).fetchall()
-            item['tags'] = [tag['name'] for tag in tag_rows]
+            item['tags'] = [tag for tag in (item.get('region_sido'), item.get('region_sigungu'), item.get('region_dong')) if tag]
             item['sources'] = linked_archive_sources(db, 'place_sources', 'place_id', item['id'])
             item['ai_notes'] = _archive_ai_notes(db, 'place_sources', 'place_id', item['id'])
             result.append(item)

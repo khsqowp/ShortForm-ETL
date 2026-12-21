@@ -6,6 +6,7 @@ enabled through credentials in the private environment file; without them,
 items remain safely stored and queued for analysis.
 """
 import base64
+import csv
 import hashlib
 import json
 import math
@@ -37,20 +38,40 @@ DATA = Path(os.environ.get('LINKCOLLECT_DATA_DIR', str(ROOT / 'data')))
 MEDIA = DATA / 'media'
 
 
-REGION_KNOWN_SIDO = frozenset({
-    '서울', '서울특별시', '부산', '부산광역시', '대구', '대구광역시', '인천', '인천광역시',
-    '광주', '광주광역시', '대전', '대전광역시', '울산', '울산광역시', '세종', '세종특별자치시',
-    '경기', '경기도', '강원', '강원도', '강원특별자치도', '충북', '충청북도', '충남', '충청남도',
-    '전북', '전라북도', '전북특별자치도', '전남', '전라남도', '경북', '경상북도', '경남',
-    '경상남도', '제주', '제주특별자치도'
-})
+REGION_SIDO_ALIASES = {
+    '서울': '서울특별시', '부산': '부산광역시', '대구': '대구광역시', '인천': '인천광역시',
+    '대전': '대전광역시', '울산': '울산광역시', '세종': '세종특별자치시',
+    '경기': '경기도', '충북': '충청북도', '충남': '충청남도', '경북': '경상북도',
+    '경남': '경상남도', '제주': '제주특별자치도', '강원': '강원특별자치도',
+    '강원도': '강원특별자치도', '전북': '전북특별자치도', '전라북도': '전북특별자치도',
+}
+with (ROOT / 'reference_data/kr_legal_regions_20260720.csv').open(encoding='utf-8', newline='') as region_file:
+    REGION_ROWS = list(csv.DictReader(region_file))
+REGION_SIDO_NAMES = {row['name'] for row in REGION_ROWS if row['level'] == 'sido'}
+REGION_SIGUNGU_NAMES = sorted((row['name'] for row in REGION_ROWS if row['level'] == 'sigungu'),
+                              key=len, reverse=True)
+REGION_SIGUNGU_CODES = {row['code']: row['name'] for row in REGION_ROWS if row['level'] == 'sigungu'}
+REGION_DONG_BY_SIGUNGU = {}
+with (ROOT / 'reference_data/kr_admin_regions_20260720.csv').open(encoding='utf-8', newline='') as region_file:
+    REGION_ADMIN_ROWS = list(csv.DictReader(region_file))
+for row in REGION_ROWS + REGION_ADMIN_ROWS:
+    parent = REGION_SIGUNGU_CODES.get(row['parent_code'])
+    if row['level'] == 'eupmyeondong' and parent:
+        REGION_DONG_BY_SIGUNGU.setdefault(parent, set()).add(row['name'])
 
 
 def derive_region_tags(address):
     parts = str(address or '').split()
-    sido = parts[0] if parts and parts[0] in REGION_KNOWN_SIDO else ''
-    sigungu = parts[1] if sido and len(parts) > 1 and re.search(r'(시|군|구)$', parts[1]) else ''
-    return sido, sigungu
+    raw_sido = parts[0] if parts else ''
+    sido = REGION_SIDO_ALIASES.get(raw_sido, raw_sido)
+    if sido not in REGION_SIDO_NAMES:
+        return '', '', ''
+    rest = ' '.join(parts[1:])
+    sigungu = next((name for name in REGION_SIGUNGU_NAMES if name in rest), '')
+    tokens = set(re.findall(r'[가-힣0-9]+', rest))
+    dong = next((name for name in REGION_DONG_BY_SIGUNGU.get(sigungu, ())
+                 if name in tokens or name.replace('제', '') in tokens), '')
+    return sido, sigungu, dong
 
 
 def utc_now():
@@ -160,7 +181,7 @@ def ensure_schema(db):
     if 'hidden' not in knowledge_columns:
         db.execute("ALTER TABLE knowledge_items ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
     place_columns = {row[1] for row in db.execute('PRAGMA table_info(places)')}
-    for column in ('hidden', 'region_sido', 'region_sigungu'):
+    for column in ('hidden', 'region_sido', 'region_sigungu', 'region_dong'):
         if column not in place_columns:
             sql_type = "INTEGER NOT NULL DEFAULT 0" if column == 'hidden' else "TEXT NOT NULL DEFAULT ''"
             db.execute(f"ALTER TABLE places ADD COLUMN {column} {sql_type}")
@@ -169,10 +190,19 @@ def ensure_schema(db):
         db.execute("ALTER TABLE places ADD COLUMN category_group TEXT NOT NULL DEFAULT '기타'")
     if 'keywords' not in place_columns:
         db.execute("ALTER TABLE places ADD COLUMN keywords TEXT NOT NULL DEFAULT '[]'")
-    for row in db.execute("SELECT id,address,region_sido,region_sigungu FROM places").fetchall():
-        sido, sigungu = derive_region_tags(row['address'])
-        if (row['region_sido'], row['region_sigungu']) != (sido, sigungu):
-            db.execute("UPDATE places SET region_sido=?,region_sigungu=? WHERE id=?", (sido, sigungu, row['id']))
+    for row in db.execute("SELECT id,address,region_sido,region_sigungu,region_dong FROM places").fetchall():
+        parsed_sido, parsed_sigungu, parsed_dong = derive_region_tags(row['address'])
+        if parsed_sido:
+            old_sido = REGION_SIDO_ALIASES.get(row['region_sido'], row['region_sido'])
+            sido = parsed_sido
+            sigungu = parsed_sigungu or (row['region_sigungu'] if old_sido == parsed_sido else '')
+            dong = parsed_dong or (row['region_dong'] if old_sido == parsed_sido
+                                   and row['region_sigungu'] == sigungu else '')
+        else:
+            sido, sigungu, dong = row['region_sido'], row['region_sigungu'], row['region_dong']
+        if (row['region_sido'], row['region_sigungu'], row['region_dong']) != (sido, sigungu, dong):
+            db.execute("UPDATE places SET region_sido=?,region_sigungu=?,region_dong=? WHERE id=?",
+                       (sido, sigungu, dong, row['id']))
     analysis_columns = {row[1] for row in db.execute('PRAGMA table_info(analyses)')}
     if 'completeness_note' not in analysis_columns:
         db.execute("ALTER TABLE analyses ADD COLUMN completeness_note TEXT NOT NULL DEFAULT ''")
@@ -1138,9 +1168,9 @@ def persist_result(db, job, analysis, transcript, config):
             address = place_address or place_name
             geocode = naver_geocode(config, address, place_name, include_regions=True)
             coords = geocode[:2] if geocode else None
-            region_sido, region_sigungu = (geocode[2], geocode[3]) if geocode else ('', '')
-            if not region_sido:
-                region_sido, region_sigungu = derive_region_tags(address)
+            region_sido, region_sigungu, region_dong = derive_region_tags(address)
+            if not region_sido and geocode:
+                region_sido, region_sigungu = geocode[2], geocode[3]
             digest = normalized_hash(place_name, place_address)
             naver_url = 'https://map.naver.com/p/search/' + urllib.parse.quote(address)
             existing = db.execute('SELECT id,category,latitude,longitude,geocode_status,keywords FROM places WHERE dedupe_hash=?', (digest,)).fetchone()
@@ -1173,17 +1203,17 @@ def persist_result(db, job, analysis, transcript, config):
                 new_group = classify_group(place_name, new_category)
                 new_keywords = place_keywords or json.loads(existing['keywords'] or '[]')
                 if coords:
-                    db.execute("UPDATE places SET name=?,address=?,dedupe_hash=?,category=?,category_group=?,keywords=?,latitude=?,longitude=?,region_sido=?,region_sigungu=?,geocode_status='resolved',geocode_attempted_at=?,naver_map_url=?,updated_at=? WHERE id=?",
-                               (place_name, place_address, digest, new_category, new_group, json.dumps(new_keywords, ensure_ascii=False), coords[0], coords[1], region_sido, region_sigungu, analyzed_at, naver_url, analyzed_at, place_id))
+                    db.execute("UPDATE places SET name=?,address=?,dedupe_hash=?,category=?,category_group=?,keywords=?,latitude=?,longitude=?,region_sido=?,region_sigungu=?,region_dong=?,geocode_status='resolved',geocode_attempted_at=?,naver_map_url=?,updated_at=? WHERE id=?",
+                               (place_name, place_address, digest, new_category, new_group, json.dumps(new_keywords, ensure_ascii=False), coords[0], coords[1], region_sido, region_sigungu, region_dong, analyzed_at, naver_url, analyzed_at, place_id))
                 else:
                     status = 'resolved' if existing['latitude'] is not None and existing['longitude'] is not None else 'no_result'
-                    db.execute("UPDATE places SET name=?,address=?,dedupe_hash=?,category=?,category_group=?,keywords=?,geocode_status=?,geocode_attempted_at=?,naver_map_url=?,updated_at=? WHERE id=?",
-                               (place_name, place_address, digest, new_category, new_group, json.dumps(new_keywords, ensure_ascii=False), status, analyzed_at, naver_url, analyzed_at, place_id))
+                    db.execute("UPDATE places SET name=?,address=?,dedupe_hash=?,category=?,category_group=?,keywords=?,region_sido=?,region_sigungu=?,region_dong=?,geocode_status=?,geocode_attempted_at=?,naver_map_url=?,updated_at=? WHERE id=?",
+                               (place_name, place_address, digest, new_category, new_group, json.dumps(new_keywords, ensure_ascii=False), region_sido, region_sigungu, region_dong, status, analyzed_at, naver_url, analyzed_at, place_id))
             else:
                 place_id = uuid.uuid4().hex[:16]
-                db.execute('''INSERT INTO places(id,dedupe_hash,name,address,category,category_group,keywords,latitude,longitude,region_sido,region_sigungu,geocode_status,geocode_attempted_at,map_provider,naver_map_url,created_at,updated_at)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''', (place_id, digest, place_name, place_address, place_category, classify_group(place_name, place_category), json.dumps(place_keywords, ensure_ascii=False), coords[0] if coords else None,
-                    coords[1] if coords else None, region_sido, region_sigungu, 'resolved' if coords else 'no_result', analyzed_at, 'naver', naver_url, analyzed_at, analyzed_at))
+                db.execute('''INSERT INTO places(id,dedupe_hash,name,address,category,category_group,keywords,latitude,longitude,region_sido,region_sigungu,region_dong,geocode_status,geocode_attempted_at,map_provider,naver_map_url,created_at,updated_at)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''', (place_id, digest, place_name, place_address, place_category, classify_group(place_name, place_category), json.dumps(place_keywords, ensure_ascii=False), coords[0] if coords else None,
+                    coords[1] if coords else None, region_sido, region_sigungu, region_dong, 'resolved' if coords else 'no_result', analyzed_at, 'naver', naver_url, analyzed_at, analyzed_at))
             db.execute('INSERT OR IGNORE INTO place_sources(place_id,job_id) VALUES(?,?)', (place_id, job['id']))
     for tag in clean_tags(analysis.get('tags')):
         db.execute('INSERT OR IGNORE INTO tags(name) VALUES(?)', (tag,))
@@ -1217,12 +1247,12 @@ def resolve_pending_places(config):
         place_id, address = row['id'], row['address'] or row['name']
         geocode = naver_geocode(config, address, row["name"], include_regions=True)
         coords = geocode[:2] if geocode else None
-        region_sido, region_sigungu = (geocode[2], geocode[3]) if geocode else ('', '')
-        if not region_sido:
-            region_sido, region_sigungu = derive_region_tags(address)
+        region_sido, region_sigungu, region_dong = derive_region_tags(address)
+        if not region_sido and geocode:
+            region_sido, region_sigungu = geocode[2], geocode[3]
         if coords:
-            db.execute("UPDATE places SET latitude=?,longitude=?,region_sido=?,region_sigungu=?,geocode_status='resolved',geocode_attempted_at=?,updated_at=? WHERE id=?",
-                       (coords[0], coords[1], region_sido, region_sigungu, utc_now(), utc_now(), place_id))
+            db.execute("UPDATE places SET latitude=?,longitude=?,region_sido=?,region_sigungu=?,region_dong=?,geocode_status='resolved',geocode_attempted_at=?,updated_at=? WHERE id=?",
+                       (coords[0], coords[1], region_sido, region_sigungu, region_dong, utc_now(), utc_now(), place_id))
         else:
             db.execute("UPDATE places SET geocode_status='no_result',geocode_attempted_at=?,updated_at=? WHERE id=?",
                        (utc_now(), utc_now(), place_id))

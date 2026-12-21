@@ -1,6 +1,6 @@
 # STATUS — 현재 상태
 
-최종 갱신: 2026-12-02 (Claude Code 2차 세션: 동기화·SSH·OAB 반영). 확인 방법을 각 항목에 적었다. `[추정]`은 확인하지 못한 내용.
+최종 갱신: 2026-12-21 (전국 행정구역 표 및 장소 태그 대조 추가; 운영 DB는 읽기 전용 확인). 확인 방법을 각 항목에 적었다. `[추정]`은 확인하지 못한 내용.
 
 ## 진행 중 작업 (claim 표)
 
@@ -8,6 +8,9 @@
 
 | 에이전트 | 범위 | 시작 | 상태 | 비고 |
 |---|---|---|---|---|
+| Codex | 현재 저장소 내 Claude/Codex 기록·문서·Git 이력 추적 | 2026-12-21 15:26 KST | 완료 | `.agents/HANDOFF.md` 2026-12-21 항목 참조. 저장소 밖 worktree와 서버는 내용 미열람 |
+| Codex | Claude Code·Codex CLI 터미널 세션 저장소에서 LinkCollect 로그 위치와 기록 대조 | 2026-12-21 15:31 KST | 완료 | 사용자 요청으로 `~/.claude/projects/`, `~/.codex/sessions/`의 프로젝트 관련 메타데이터·세션 기록을 확인; 요약은 HANDOFF 참조 |
+| Codex | 전국 행정구역 태그 검토 코드 커밋·운영 반영·근거 있는 DB 갱신 | 2026-12-21 16:27 KST | 진행 | 로컬 검증 후 commit/push. 운영 접근은 Telegram 토큰 재발급 확인 게이트 대기. 판정 불가 값은 보존 |
 | Claude Code (Sonnet 5.5) | OAB/Handoff 연결, 서버 `e0c6b7e` 병합(non-force), SSH 별칭 복구, 문서 커밋, 정합성 검증 | 2026-12-02 | 완료 | 다른 Codex 세션은 읽기 전용 검증만 수행 |
 | Claude Code (Sonnet 5.5) | `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.agents/*` 신설 | 2026-12-02 | 완료 | 소스코드·설정은 변경하지 않음 |
 | Codex | LinkCollect 공통 문서 대조 및 장소 지역검색 요구사항 인수인계 | 2026-12-02 | 완료 | 요구사항은 CONTEXT/DECISIONS에 병합. 다른 Codex 세션의 고유 기록은 OAB 활성 에이전트 0명으로 확인 불가(T12 유지) |

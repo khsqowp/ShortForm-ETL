@@ -68,6 +68,21 @@ class PlaceFeatures(unittest.TestCase):
         self.assertEqual(address_precision('서울 영등포구 문래동2가 12-3'), 'venue')
         self.assertEqual(address_precision('서울 영등포구 경인로 12 3층'), 'venue')
 
+    def test_region_tags_use_official_hierarchy_and_reject_shorthand(self):
+        self.assertEqual(pipeline.derive_region_tags('경기 성남시 분당구 불정로 6'),
+                         ('경기도', '성남시 분당구', ''))
+        self.assertEqual(pipeline.derive_region_tags('경기 남양주시 와부읍 팔당리'),
+                         ('경기도', '남양주시', '와부읍'))
+        self.assertEqual(pipeline.derive_region_tags('서울 관악구 봉천동 123-1'),
+                         ('서울특별시', '관악구', '봉천동'))
+        self.assertEqual(pipeline.derive_region_tags('서울 강동구 천호2동 527-2'),
+                         ('서울특별시', '강동구', '천호제2동'))
+        self.assertEqual(pipeline.derive_region_tags('강원 강릉시 경강로'),
+                         ('강원특별자치도', '강릉시', ''))
+        self.assertEqual(pipeline.derive_region_tags('전라북도 전주시 완산구'),
+                         ('전북특별자치도', '전주시 완산구', ''))
+        self.assertEqual(pipeline.derive_region_tags('잠실'), ('', '', ''))
+
     def test_migration_idempotency(self):
         with tempfile.TemporaryDirectory() as td:
             db = sqlite3.connect(os.path.join(td, 'test.sqlite3'))
@@ -83,6 +98,10 @@ class PlaceFeatures(unittest.TestCase):
             self.assertEqual(cols, first)
             self.assertEqual(cols.count('category_group'), 1)
             self.assertEqual(cols.count('keywords'), 1)
+            db.execute("INSERT INTO places(id,dedupe_hash,name,address,created_at,updated_at,region_sido,region_sigungu,region_dong) VALUES('p','p','잠실','잠실','now','now','서울특별시','송파구','잠실동')")
+            pipeline.ensure_schema(db)
+            self.assertEqual(tuple(db.execute("SELECT region_sido,region_sigungu,region_dong FROM places WHERE id='p'").fetchone()),
+                             ('서울특별시', '송파구', '잠실동'))
             db.close()
 
     def test_map_key_fallback(self):
@@ -99,6 +118,11 @@ class PlaceFeatures(unittest.TestCase):
             with app.db_conn() as db:
                 db.execute("INSERT INTO places(id,dedupe_hash,name,address,category,category_group,keywords,latitude,longitude,geocode_status,created_at,updated_at,naver_map_url) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                            ('a' * 16, 'hash', '<img src=x onerror=alert(1)>', '서울 마포구', '작업카페', '카페', json.dumps(['드립커피'], ensure_ascii=False), 37.5, 127.0, 'resolved', 'now', 'now', ''))
+                db.execute("INSERT INTO jobs(id,source,created_at) VALUES('source-job','manual','now')")
+                db.execute("INSERT INTO tags(name) VALUES('남양주')")
+                tag_id = db.execute("SELECT id FROM tags WHERE name='남양주'").fetchone()[0]
+                db.execute("INSERT INTO job_tags(job_id,tag_id) VALUES('source-job',?)", (tag_id,))
+                db.execute("INSERT INTO place_sources(place_id,job_id) VALUES(?, 'source-job')", ('a' * 16,))
             def request(path, host):
                 handler = app.Handler.__new__(app.Handler)
                 handler.path = path
@@ -117,6 +141,7 @@ class PlaceFeatures(unittest.TestCase):
             self.assertEqual(place['category_group'], '카페')
             self.assertEqual(place['keywords'], ['드립커피'])
             self.assertEqual(place['precision'], 'area-only')
+            self.assertEqual(place['tags'], ['서울특별시', '마포구'])
             self.assertIn('latitude', place)
             map_handler, map_result = request('/map', 'localhost:' + str(app.PORT))
             map_handler.request_is_authorized = lambda: True
