@@ -32,3 +32,6 @@ __pycache__/
 *.sqlite3
 *.sqlite3-*
 linkcollect-vault/
+reports/*.csv
+.gemini/
+.mcp.json
