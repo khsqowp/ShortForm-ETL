@@ -24,3 +24,11 @@ __pycache__/
 
 # Open Agent Bridge / Gemini local runtime
 .open-agent-bridge/
+
+# Local OS/tool artifacts
+.DS_Store
+.claude/
+.fast/
+*.sqlite3
+*.sqlite3-*
+linkcollect-vault/
